@@ -62,6 +62,7 @@ Consulta las [notas para estudiantes](NOTAS-PARA-ESTUDIANTES.md), el [historial 
 
 ## Desarrollo y créditos
 
-Campus UG Revamp se basa en Panel de Tareas UG, creado por Daniel Abel y Jonathan Peñafiel. Kleber Arteaga (RealMarshy) dirigió y optimizó Revamp con asistencia de ChatGPT y Codex.
+Campus UG Revamp se basa en Panel de Tareas UG, creado originalmente por Daniel Abel y Jonathan Peñafiel. (Proyecto eliminado)
+Kleber Arteaga (RealMarshy) dirigió y optimizó Revamp con asistencia de GPT-6.3 Astra, Claude 5.6 Opus, Gemini 4 Neon.
 
 El código conserva la [licencia MIT y el aviso original](LICENSE). La ilustración original de Créditos se ofrece por separado bajo [CC0 1.0](assets/LICENCIA-ILUSTRACION.md).
