@@ -1,7 +1,7 @@
 async page=>{
  let passed=0;const check=(ok,msg)=>{if(!ok)throw new Error(msg);passed++;};
  const wait=()=>page.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled && document.querySelector('.ugr-note').textContent.includes('Actualización finalizada'),null,{timeout:50000});
- const diag=()=>page.locator('#ugr-diagnostics').textContent().then(JSON.parse);
+ const diag=()=>page.evaluate(()=>window.fixtureDiagnostic()).then(JSON.parse);
  const fresh=async mode=>{await page.evaluate(async m=>{await fetch('/mode?value='+m);localStorage.clear();},mode);await page.reload();await wait();};
  await fresh('normal');
  const parser=await page.evaluate(()=>{
@@ -56,6 +56,76 @@ async page=>{
  check(empty.lastRun.activityErrors===0 && empty.activeFailures.length===0,'Explicit absences are not errors');
  check(empty.lastRun.recognizedAbsences.quiz_no_attempts===1 && empty.effective.manualPending===2,'Quiz absence and manual forums counted separately');
  check(await page.getByRole('tab',{name:'Pendientes 5',exact:true}).count()===1,'Quiz disponible y foros sin confirmar quedan pendientes');
+ // H-UC-01. Una entrega con vencimiento y una encuesta sin cierre cuentan, un cuestionario con cierre no.
+ // La declaración de la encuesta evita consultar Feedback fuera de su suite.
+ const calendar='http://127.0.0.1:8765/lib/ajax/service.php?*';
+ const closeFixture=async route=>{
+  const request=route.request(), calls=request.postDataJSON();
+  if(request.method()!=='POST'||calls.length!==1||calls[0].methodname!=='core_calendar_get_calendar_monthly_view')throw Error('Calendario inesperado');
+  const {year,month}=calls[0].args, now=new Date(), due=Math.floor(now.getTime()/1000)+86400;
+  const events=year===now.getFullYear()&&month===now.getMonth()+1?[
+   {id:1,modulename:'assign',eventtype:'due',timesort:due,url:'/mod/assign/view.php?id=1'},
+   {id:2,modulename:'quiz',eventtype:'close',timesort:due,timestart:due,url:'/mod/quiz/view.php?id=2'},
+   {id:3,modulename:'feedback',eventtype:'open',instance:3,timestart:due-172800}
+  ]:[];
+  await route.fulfill({json:[{data:buildMoodleMonth(year,month,events)}]});
+ };
+ await page.route(calendar,closeFixture);
+ await page.evaluate(async()=>{
+  await fetch('/mode?value=normal');
+  localStorage.fixture=JSON.stringify({['ugr2:'+location.origin+':42:history']:{schema:1,changes:[
+   {type:'manual',key:'feedback:3',value:{participation:'yes',done:true,t:Date.now()}}
+  ]}});
+ });
+ await page.reload();await wait();
+ await page.unroute(calendar,closeFixture);
+ const summary=page.locator('[data-diagnostic-summary]');
+ const mixed=await diag(), before=await page.evaluate(()=>{
+  window.closeWrites=0;window.fixtureAuditWrites=()=>window.closeWrites++;
+  Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.closeCopy=text;}}});
+  return localStorage.fixture;
+ });
+ check(mixed.lastRun.detected===3&&mixed.lastRun.unknownClose===2&&mixed.effective.completed.manual===1,'H-UC-01 conserva las fechas y la declaración');
+ const requests=[], record=req=>requests.push(req.method());
+ page.on('request',record);
+ await page.locator('[data-personalize]').click();
+ await page.locator('[data-developer] > summary').click();
+ await page.locator('[data-open-diagnostic]').click();
+ const explanation=await summary.textContent();
+ if(mixed.lastRun.calendarRequested!==6||mixed.lastRun.calendarErrors!==0||
+    (explanation.match(/\(actualizado\)/g)||[]).length!==6)
+  throw new Error('El desglose local debe confirmar los seis meses consultados');
+ check(await summary.isVisible()&&explanation.startsWith('Sin fallos activos.')&&explanation.includes('unknownClose')&&
+  explanation.includes('tareas con fecha de entrega')&&explanation.includes('No indica cuántas actividades están pendientes'),'H-UC-01 aclara el contador junto al resumen');
+ await page.locator('[data-copy-diagnostic]').click();
+ check(await page.evaluate(data=>window.closeCopy===JSON.stringify(data,null,2),mixed),'H-UC-01 conserva el JSON copiado');
+ if(await page.evaluate(()=>/Por mes · |\(actualizado\)/.test(window.closeCopy)))
+  throw new Error('El detalle mensual debe permanecer fuera del diagnóstico copiado');
+ await page.locator('#ugr-diagnostic > summary').click();
+ await page.waitForFunction(()=>!document.querySelector('#ugr-diagnostics').textContent);
+ check(!requests.length&&await page.evaluate(saved=>window.closeWrites===0&&localStorage.fixture===saved,before),'Abrir, copiar y cerrar sin solicitudes ni escrituras');
+ page.off('request',record);
+ await page.locator('[data-mode]').selectOption('custom');
+ await page.locator('[data-open-diagnostic]').click();
+ const viewport=page.viewportSize()||{width:1280,height:900};
+ await page.setViewportSize({width:360,height:800});
+ check(await page.locator('.ugr-tabs').isHidden()&&await summary.isVisible()&&await summary.textContent()===explanation&&await summary.evaluate(el=>el.scrollWidth<=el.clientWidth&&el.getBoundingClientRect().right<=innerWidth),'Aclaración única y legible en lista simple móvil');
+ await page.setViewportSize(viewport);
+ await page.locator('[data-mode]').selectOption('tabs');
+ await page.getByRole('tab',{name:/^Entregadas/}).click();
+ for(const [id,count] of [['quiz:2',0],['assign:1',1]]){
+  await page.locator('[data-reverify="'+id+'"]').click();
+  await wait();
+  const run=(await diag()).lastRun;
+  if((await summary.textContent()).includes(' Por mes · '))
+   throw new Error('Una comprobación individual debe retirar el desglose anterior');
+  check(run.mode==='one'&&run.detected===1&&run.unknownClose===count&&(await summary.textContent()).includes('unknownClose')===(count>0),'Renueva el resumen al reverificar '+id);
+ }
+ await page.evaluate(()=>{
+  [...document.scripts].find(s=>s.textContent.includes('"userId":42')).textContent='window.M={cfg:{"userId":99}};';
+  document.dispatchEvent(new Event('visibilitychange'));
+ });
+ check((await diag()).lastRun.unknownClose===undefined&&!(await summary.textContent()).includes('unknownClose')&&await page.locator('.ugr-item').count()===0,'Cambio de cuenta sin arrastrar el recuento');
  // Previously confirmed status must survive a failed revalidation.
  await fresh('normal');
  await page.locator('[data-toggle="assign:5"]').click();
@@ -65,17 +135,33 @@ async page=>{
  check(await page.evaluate(()=>Object.values(JSON.parse(localStorage.fixture)).some(v=>v.changes?.some(c=>c.type==='manual'&&c.value.done===true))), 'Manual retained');
  const first=await diag();check(first.activeFailures[0].attempts===2,'Fallo inicial más recuperación persistente');
  await page.reload();await wait();const warm=await diag();check(warm.lastRun.activityErrors===0&&warm.lastRun.skipped===1,'Cooldown after reload');
- check((await page.locator('[data-minimal-warning]').textContent())==='1 actividad sigue sin comprobarse.','El fallo de recuperación sigue visible después de recargar');
- check(warm.activeFailures.length===1,'Previous incidence remains accessible');
- await page.evaluate(()=>{window.confirm=()=>true;});await page.getByRole('button',{name:'Reverificar todo',exact:true}).click();await wait();check((await diag()).activeFailures[0].attempts===4,'Ronda explícita más un reintento para el HTTP 503 persistente');
- await page.evaluate(()=>fetch('/mode?value=normal'));await page.evaluate(()=>{window.confirm=()=>true;});await page.getByRole('button',{name:'Reverificar todo',exact:true}).click();await wait();check((await diag()).activeFailures.length===0,'Recovery removes failure');
+ const retainedNotice=(d,minimal,full,visible)=>{
+  const expected='No pudimos volver a comprobar 1 tarea. Conservamos la última entrega registrada. Busca «Pendiente de volver a comprobar» en Entregadas.';
+  return minimal===expected&&full===expected&&visible===1&&d.effective.unknown===0&&
+   d.effective.completed.staleAutomatic===1&&d.effective.completed.manual===1&&
+   d.activeFailures.length===1&&d.activeFailures[0].code==='HTTP'&&d.activeFailures[0].details?.http===503;
+ };
+ const minimal=page.locator('[data-minimal-warning]'),full=page.locator('.ugr-error');
+ const visible=Number(await minimal.isVisible())+Number(await full.isVisible());
+ check(retainedNotice(warm,await minimal.textContent(),await full.textContent(),visible)&&
+  await page.getByRole('tab',{name:'Sin verificar 0',exact:true}).count()===1,
+  'Tras el 503 se distingue la entrega pendiente de renovación de una actividad sin verificar');
+ await page.getByRole('tab',{name:'Entregadas 3',exact:true}).click();
+ const retainedRow=page.locator('[data-id="assign:1"]'), retry=retainedRow.locator('[data-reverify="assign:1"]');
+ check(warm.activeFailures.length===1&&await retainedRow.locator('.ugr-source').isVisible()&&
+  (await retainedRow.locator('.ugr-source').textContent()).includes('Entregada según Moodle · Pendiente de volver a comprobar')&&
+  await retry.isVisible()&&await retry.isEnabled()&&/^Comprobar esta actividad · .+ · fila \d+$/.test(await retry.getAttribute('aria-label')),
+  'Se conserva la incidencia y la fila permite reverificar la entrega concreta');
+ await page.evaluate(()=>{window.confirm=()=>true;});await page.getByRole('button',{name:'Comprobar todo',exact:true}).click();await wait();check((await diag()).activeFailures[0].attempts===4,'Ronda explícita más un reintento para el HTTP 503 persistente');
+ await page.evaluate(()=>fetch('/mode?value=normal'));await page.evaluate(()=>{window.confirm=()=>true;});await page.getByRole('button',{name:'Comprobar todo',exact:true}).click();await wait();check((await diag()).activeFailures.length===0,'Recovery removes failure');
  check((await diag()).lastRun.recovered.assign===1,'Recovery counted without activity identifiers');
  check(await page.getByRole('tab',{name:'Entregadas 3',exact:true}).count()===1,'Recovery plus manual');
  // Unexpected JS is classified, and private exception text is not exposed.
  await page.evaluate(()=>{UGCore.recognize=()=>{throw new TypeError('PRIVATE sesskey=secret')};});
- await page.evaluate(()=>{window.confirm=()=>true;});await page.getByRole('button',{name:'Reverificar todo',exact:true}).click();await wait();const internal=await diag();check(internal.activeFailures.some(f=>f.code==='INTERNAL'),'Internal error category');check(!JSON.stringify(internal).includes('PRIVATE')&&!JSON.stringify(internal).includes('secret'),'Sanitized diagnosis');
- await page.evaluate(async()=>{await fetch('/mode?value=login');localStorage.clear();});await page.reload();await page.waitForFunction(()=>document.querySelector('#ugr-diagnostics')?.textContent.includes('SESSION_EXPIRED'));check(await page.locator('.ugr-item').count()===0,'Session expiry hides data');
+ await page.evaluate(()=>{window.confirm=()=>true;});await page.getByRole('button',{name:'Comprobar todo',exact:true}).click();await wait();const internal=await diag();check(internal.activeFailures.some(f=>f.code==='INTERNAL'),'Internal error category');check(!JSON.stringify(internal).includes('PRIVATE')&&!JSON.stringify(internal).includes('secret'),'Sanitized diagnosis');
+ await page.evaluate(async()=>{await fetch('/mode?value=login');localStorage.clear();});await page.reload();await page.waitForFunction(()=>window.fixtureDiagnostic().includes('SESSION_EXPIRED'));check(await page.locator('.ugr-item').count()===0,'Session expiry hides data');
  await fresh('unknownhtml');await page.getByRole('tab',{name:'Sin verificar 1',exact:true}).click();await page.locator('[data-show-diagnostic]').click();await page.setViewportSize({width:1280,height:900});await page.screenshot({path:'output/playwright/diagnostic-desktop-2.0.3.png',fullPage:true});await page.setViewportSize({width:390,height:844});await page.screenshot({path:'output/playwright/diagnostic-mobile-2.0.3.png',fullPage:true});check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Mobile width');
+ check((await summary.textContent()).includes('unknownClose')&&!(await summary.textContent()).startsWith('Sin fallos activos.'),'El aviso de error conserva su resumen y la aclaración');
  return {passed, note:'login handled separately because refresh is intentionally disabled'};
 }
 

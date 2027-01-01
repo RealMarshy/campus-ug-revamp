@@ -19,7 +19,7 @@ async page=>{
         ' '+await panel.locator('.ugr-error').textContent());
     }
   };
-  const diag=async()=>JSON.parse(await panel.locator('#ugr-diagnostics').textContent());
+  const diag=async()=>JSON.parse(await page.evaluate(()=>window.fixtureDiagnostic()));
   const ids=()=>rows.evaluateAll(elements=>elements.map(e=>e.dataset.id));
   const store=()=>page.evaluate(()=>JSON.parse(localStorage.fixture));
   const metric=async()=>JSON.parse(await panel.getAttribute('data-metrics')).requests;
@@ -33,6 +33,88 @@ async page=>{
   };
   let passed=0, academicRequests=0, forumRequests=0;
   const check=(ok,label)=>{if(!ok)throw Error(label);passed++;};
+  // P5-01. Son condiciones adicionales de presentación, fuera del contador histórico.
+  const guide=panel.locator('#ugr-guide'), launcher=setting('open-guide');
+  const guideKey=n=>'ugr2:'+origin+':'+n+':tutorial';
+  const p5={layouts:[],steps:[],requests:0};
+  function requireGuide(condition,reason){
+    if(!condition)throw Error('P5-01 '+reason);
+  }
+  const guideRequests=[];
+  const recordGuide=req=>guideRequests.push(req.method());
+  const expectStep=async i=>{
+    await page.waitForFunction(n=>document.querySelector('#ugr-guide[open] [data-guide-progress]')?.value===n,i,{timeout:3000});
+    requireGuide(await guide.evaluate((dialog,n)=>{
+      const h=dialog.querySelector('h4'), step=dialog.querySelector('#ugr-guide-step');
+      return dialog.matches(':modal')&&dialog.getAttribute('aria-labelledby')===h.id&&
+        h.getAttribute('aria-describedby')===[step.id,dialog.querySelector('[data-guide-text]').id,
+          dialog.querySelector('[data-guide-tip]').id].join(' ')&&step.getAttribute('aria-live')==='polite'&&
+        step.textContent==='Paso '+n+' de 5'&&document.activeElement===h&&
+        !!h.textContent.trim()&&!dialog.querySelector('[data-guide-error]').textContent&&
+        dialog.querySelector('[data-guide-back]').disabled===(n===1)&&
+        dialog.querySelector('[data-guide-next]').textContent===(n===5?'Finalizar':'Siguiente');
+    },i),'paso o foco '+i);
+    p5.steps.push(i);
+  };
+  async function beginGuide(i){
+    requireGuide(await guide.isHidden()&&await launcher.isEnabled(),'apertura voluntaria');
+    page.on('request',recordGuide);
+    await launcher.press('Enter');
+    await expectStep(i);
+  }
+  async function endGuide(){
+    await guide.waitFor({state:'hidden',timeout:3000});
+    page.off('request',recordGuide);
+    p5.requests=guideRequests.length;
+    requireGuide(!p5.requests&&await launcher.evaluate(x=>document.activeElement===x),'tráfico o retorno de foco');
+  }
+  // El simulador devuelve una propiedad undefined si se pide una clave ausente.
+  // Aquí se prueba una preferencia previa válida. La primera escritura se comprueba por separado en el caso MV3.
+  const seedGuide=async n=>page.evaluate(key=>{
+    const data=JSON.parse(localStorage.fixture);
+    if(Object.hasOwn(data,key))throw Error('P5-01 progreso previo inesperado');
+    data[key]={schema:1,outcome:'none',resumeStep:0};
+    localStorage.fixture=JSON.stringify(data);
+  },guideKey(n));
+  const expectProgress=async(n,state,index)=>{
+    const value=(await store())[guideKey(n)];
+    requireGuide(value?.schema===1&&value.outcome===state&&value.resumeStep===index,'progreso '+state);
+  };
+  async function measureGuide(width,palette,scale){
+    await beginGuide(1);
+    const measured=await guide.evaluate((dialog,scale)=>{
+      const root=document.documentElement, saved=root.style.zoom;
+      try{
+        if(scale!==1)root.style.zoom=String(scale);
+        const box=dialog.getBoundingClientRect();
+        const lum=css=>{
+          const rgb=css.match(/[\d.]+/g)?.map(Number);
+          if(rgb?.length!==3)throw Error('P5-01 color no opaco');
+          return rgb.reduce((s,v,i)=>s+[.2126,.7152,.0722][i]*
+            (v<=10?v/3294.6:((v/255+.055)/1.055)**2.4),0);
+        };
+        const elements=dialog.querySelectorAll('h4,#ugr-guide-step,[data-guide-text],[data-guide-tip],button:enabled:not([hidden])');
+        const ratios=Array.from(elements,node=>{
+          const style=getComputedStyle(node), fg=lum(style.color);
+          const bg=lum(style.backgroundColor==='rgba(0, 0, 0, 0)'?getComputedStyle(dialog).backgroundColor:style.backgroundColor);
+          return (Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05);
+        });
+        return {width:innerWidth,palette:dialog.dataset.ugrPalette,zoom:Number(getComputedStyle(root).zoom),
+          min:Math.min(...ratios),inside:box.left>=-1&&box.right<=innerWidth+1&&
+          dialog.scrollWidth<=dialog.clientWidth+1&&box.width>0&&ratios.length===7};
+      }finally{root.style.zoom=saved;}
+    },scale);
+    requireGuide(measured.width===width&&measured.palette===palette&&measured.zoom===scale&&
+      measured.inside&&measured.min>=4.5,'ancho, tema o contraste '+width+' '+scale);
+    p5.layouts.push(measured);
+    await page.keyboard.press('Tab');
+    requireGuide(await guide.evaluate(d=>{
+      const el=document.activeElement;
+      return d.contains(el)&&el.matches('button:focus-visible')&&getComputedStyle(el).outlineStyle!=='none';
+    }),'teclado visible');
+    await page.keyboard.press('Escape');
+    await endGuide();
+  }
   const fixtureNoon=new Date();
   fixtureNoon.setHours(12,0,0,0);
   await page.clock.setFixedTime(fixtureNoon);
@@ -74,12 +156,71 @@ async page=>{
   });
   await page.setViewportSize({width:1280,height:1000});
   await page.goto(origin);await settle();
-  const beforePresetChecks=academicRequests;
+  const beforeFocus=academicRequests;
   const quickCategories=panel.locator('[data-quick-filter="categories"]');
   const quickTypes=panel.locator('[data-quick-filter="types"]');
   const quickCategoryBox=panel.locator('#ugr-quick-categories');
   const quickTypeBox=panel.locator('#ugr-quick-types');
   const quickDate=panel.locator('[data-quick-filter="date"]'), dateBox=panel.locator('#ugr-quick-date');
+  const quickTerm=panel.locator('[data-quick-filter="term"]'), termBox=panel.locator('#ugr-quick-term');
+  const modeTerm=setting('term-mode'), dateTerm=setting('term-start');
+  const cutoff=new Date(fixtureNoon.getTime()+86400000).toISOString().slice(0,10);
+  const tabCounts=()=>panel.locator('[data-tab] span').allTextContents();
+  const originalIds=await ids(),originalCounts=await tabCounts();
+  const checkCategoryFocus=async id=>{
+    const ok=await panel.evaluate((root,id)=>{
+      const tabs=[...root.querySelectorAll('[data-tab]')],active=document.activeElement;
+      const body=root.querySelector('[data-list-body]');
+      if(active.dataset.tab!==id||!tabs.includes(active)||!active.matches(':focus-visible'))return false;
+      const rect=active.getBoundingClientRect();
+      return rect.left>=0&&rect.right<=innerWidth&&rect.top>=0&&rect.bottom<=innerHeight&&
+        tabs.every(b=>b.tabIndex===(b===active?0:-1)&&b.getAttribute('aria-selected')===String(b===active)&&
+          document.getElementById(b.getAttribute('aria-controls'))===body)&&
+        body.getAttribute('role')==='tabpanel'&&document.getElementById(body.getAttribute('aria-labelledby'))===active;
+    },id);
+    if(!ok)throw Error('Foco o asociación incorrecta de la categoría '+id);
+  };
+  const storedBeforeTabs=await page.evaluate(()=>{
+    window.categoryWrites=0;window.fixtureAuditWrites=()=>window.categoryWrites++;
+    return localStorage.fixture;
+  });
+  await quickTerm.focus();await page.keyboard.press('Tab');await checkCategoryFocus('proximas');
+  for(const [key,id] of [['ArrowLeft','desconocidas'],['ArrowRight','proximas'],['ArrowRight','atrasadas'],
+    ['ArrowRight','entregadas'],['Enter','entregadas'],['Space','entregadas']]){
+    await page.keyboard.press(key);await checkCategoryFocus(id);
+  }
+  if(!(await ids()).includes('assign:1'))throw Error('No se mostraron las entregadas');
+  await page.keyboard.press('Tab');
+  if(await panel.evaluate(el=>el.querySelector('.ugr-tabs').contains(document.activeElement)))
+    throw Error('Tab no salió de las categorías');
+  await page.keyboard.press('Shift+Tab');await checkCategoryFocus('entregadas');
+  await page.setViewportSize({width:360,height:800});
+  await page.keyboard.press('End');await checkCategoryFocus('desconocidas');
+  await page.keyboard.press('Home');await checkCategoryFocus('proximas');
+  await page.setViewportSize({width:1280,height:1000});
+  const cleanTabs=await page.evaluate(saved=>{
+    delete window.fixtureAuditWrites;
+    return window.categoryWrites===0&&localStorage.fixture===saved;
+  },storedBeforeTabs);
+  if(!cleanTabs||academicRequests!==beforeFocus||forumRequests||(await ids()).join()!==originalIds.join()||
+    (await tabCounts()).join()!==originalCounts.join())throw Error('Las categorías alteraron los datos o la red');
+  await quickTerm.press('Enter');
+  await modeTerm.selectOption('p2');await setting('apply-term').click();
+  check(await setting('term-label').textContent()==='Enfoque'&&await dateTerm.evaluate(el=>el===document.activeElement)&&
+    (await termBox.innerText()).includes('fecha válida'),'Fecha requerida con foco recuperable');
+  await modeTerm.selectOption('p2');await dateTerm.fill(cutoff);await setting('apply-term').click();
+  check(await termBox.isHidden()&&(await setting('list-info').textContent()).includes('Del otro tramo')&&
+    JSON.stringify(originalCounts)===JSON.stringify(await tabCounts()),'El enfoque conserva todos los contadores');
+  check(academicRequests===beforeFocus,'Elegir o aplicar enfoque genera cero solicitudes académicas');
+  await page.reload();await settle();
+  check((await setting('term-label').textContent()).includes('2.º')&&(await diag()).lastRun.checked===0,'F5 conserva el enfoque con caché vigente');
+  const beforePresetChecks=academicRequests;
+  await quickTerm.click();await dateTerm.fill('2000-01-01');await setting('apply-term').click();
+  check((await termBox.innerText()).includes('otro semestre')&&await modeTerm.inputValue()==='p2','Fecha distante admitida con aviso');
+  await dateTerm.press('Escape');
+  check(await termBox.isHidden()&&await quickTerm.evaluate(el=>el===document.activeElement),'Escape devuelve el foco al acceso rápido');
+  await quickTerm.click();await setting('general-term').click();
+  check(JSON.stringify(await ids())===JSON.stringify(originalIds),'General recupera el orden previo');
   check(await panel.locator('[data-quick-filter]').first().getAttribute('data-quick-filter')==='date','Fecha precede los demás accesos');
   await quickDate.press('Space');
   const presetButtons=dateBox.locator('[data-date-preset]');
@@ -109,6 +250,10 @@ async page=>{
   await dateBox.getByRole('button',{name:'Hace 1 semana'}).click();
   check(await dateBox.locator('[aria-pressed="true"]').count()===1&&await rows.count()===0,'Preset activo filtra Próximas');
   check((await setting('empty-message').textContent()).includes('rango de fechas'),'El estado vacío identifica el rango');
+  const emptyHint=setting('empty-message'), listPanel=setting('list-body');
+  if(!await emptyHint.isVisible()||!(await emptyHint.textContent()).includes('Al limpiar Fecha hay 242 coincidencias.')||
+      !await listPanel.evaluate(el=>el.tabIndex===0&&document.getElementById(el.getAttribute('aria-describedby'))===el.querySelector('[data-empty-message]')))
+    throw Error('Fecha no explica las coincidencias de Próximas en el panel vacío');
   await quickCategories.click();
   check(await dateBox.isHidden(),'Categorías contrae Fecha');
   await quickDate.click();
@@ -163,6 +308,8 @@ async page=>{
   check(await quickCategoryBox.isVisible()&&await quickCategories.getAttribute('aria-expanded')==='true','Abrir Categorías por teclado');
   await quickCategoryBox.locator('[value="atrasadas"]').uncheck();
   check(await panel.locator('[data-tab="atrasadas"]').isHidden(),'Categorías rápidas actualizan pestañas');
+  await panel.locator('[data-tab="proximas"]').press('ArrowRight');await checkCategoryFocus('entregadas');
+  await page.keyboard.press('ArrowLeft');await checkCategoryFocus('proximas');
   await quickTypes.click();
   check(await quickCategoryBox.isHidden()&&await quickTypeBox.isVisible(),'Solo un desplegable abierto');
   await quickTypeBox.locator('[value="feedback"]').uncheck();
@@ -213,6 +360,8 @@ async page=>{
   check(await visibleTabs.count()===4&&await panel.getByRole('tab',{selected:true}).getAttribute('data-tab')==='atrasadas','Ocultar la activa selecciona la primera visible');
   await setting('mode').selectOption('custom');
   check(await setting('mode').locator('option:checked').textContent()==='Lista simple (Antiguo)'&&await next.isChecked(),'Lista simple conserva su selección independiente');
+  if(await panel.locator('[role="tabpanel"], [data-list-body][aria-labelledby], [data-tab][tabindex="0"]').count())
+    throw Error('Lista simple conservó navegación de pestañas');
   await setting('mode').selectOption('tabs');
   check(!await next.isChecked(),'Volver a Pestañas recupera su selección');
   await quickCategoryBox.locator('[data-select-all]').click();
@@ -223,7 +372,11 @@ async page=>{
   check((await ids()).join(',')==='forum:7','Foros filtra filas y contador de Próximas');
   await setting('course').selectOption('1');
   check(await panel.getByRole('tab',{name:'Próximas 0',exact:true}).count()===1,'Curso y tipo se intersectan');
+  if(!await emptyHint.isVisible()||await emptyHint.textContent()!=='Con «Todos los cursos» hay 1 coincidencia. Con todos los tipos hay 120 coincidencias.')
+    throw Error('El estado vacío no separa las alternativas de curso y tipo');
   await setting('course').selectOption('all');
+  if(!await emptyHint.isHidden()||await emptyHint.textContent()||await listPanel.getAttribute('aria-describedby')||(await ids()).join(',')!=='forum:7')
+    throw Error('El aviso persistió o las filas no coinciden al recuperar el curso');
   await quickTypeBox.locator('[data-activity-type][value="quiz"]').check();
   await panel.getByRole('tab',{name:'Sin verificar 1',exact:true}).click();
   check((await ids()).join(',')==='quiz:6','Dos tipos seleccionados conservan Sin verificar');
@@ -244,6 +397,7 @@ async page=>{
   const futureForumLabel=await futureForum.locator('.ugr-source').textContent();
   check(await futureForum.evaluate(row=>row.classList.contains('ugr-soon'))&&
     futureForumLabel==='Participación sin confirmar · Puedes declarar si participaste','Foro próximo, ámbar y manual: '+futureForumLabel);
+  await seedGuide(42);
   const original=await store(), before=await metric(), initialRequests=academicRequests;
   await open();
   check(await setting('personalize').getAttribute('aria-expanded')==='true','Control de personalización accesible');
@@ -331,6 +485,16 @@ async page=>{
     await setting('appearance').selectOption(appearance);
     await page.setViewportSize({width,height:900});
     if(appearance==='auto')await page.evaluate(()=>{document.documentElement.dataset.darkreaderScheme='dark';});
+    await expand(quickTerm);
+    check(await termBox.evaluate(el=>el.scrollWidth<=el.clientWidth+1&&el.getBoundingClientRect().right<=innerWidth+1)&&
+      await modeTerm.isVisible(), 'Enfoque legible en '+appearance+' a '+width+' px');
+    await modeTerm.press('Escape');
+    await measureGuide(width,appearance==='auto'?'dark':appearance,1);
+    if(width===960){
+      await page.setViewportSize({width:1280,height:900});
+      await measureGuide(1280,'dark',2);
+      await page.setViewportSize({width,height:900});
+    }
     const sample=await fontSample(['small','large','normal']);
     check(matchesFont(sample,sample.before,['small','large','normal'])&&sample.renders===0&&sample.sameRow,
       'Escala calculada en '+mode+' · '+width+' px · '+appearance);
@@ -456,6 +620,13 @@ async page=>{
   await setting('refresh').click();await sessionRequested;
   const whileSync=['small','normal','large','small'];
   try{
+    await beginGuide(1);
+    await setting('guide-next').press('Space');await expectStep(2);
+    await setting('guide-back').press('Enter');await expectStep(1);
+    await setting('guide-next').press('Enter');await expectStep(2);
+    await page.keyboard.press('Escape');
+    await endGuide();
+    await expectProgress(42,'none',1);
     const during=await fontSample(whileSync);
     check(matchesFont(during,during.before,whileSync)&&during.renders===0&&during.sameRow,
       'La sincronización con respuesta de Moodle retenida no demora la tipografía');
@@ -467,6 +638,13 @@ async page=>{
   await page.reload();await settle();await open();
   check(await font.inputValue()==='small'&&await panel.getAttribute('data-font-size')==='small',
     'F5 conserva Pequeño y su escala aplicada');
+  await beginGuide(2);
+  for(let step=3;step<=5;step++){await setting('guide-next').press('Enter');await expectStep(step);}
+  await setting('guide-next').press('Enter');
+  await endGuide();
+  await expectProgress(42,'completed',0);
+  await beginGuide(1);
+  await setting('guide-close').press('Enter');await endGuide();
   const reverify=panel.locator('[data-reverify^="assign:"]').first();
   const activityId=(await reverify.getAttribute('data-reverify')).split(':')[1];
   let releaseActivity, activityStarted;
@@ -542,7 +720,7 @@ async page=>{
   check(await setting('minimal-warning').isVisible() && await setting('show-diagnostic').isVisible(),'Aviso de sesión con el estado oculto');
   await page.unroute(origin+'/my/');
   await page.evaluate(()=>fetch('/mode?value=other'));
-  await page.route(origin+'/lib/ajax/service.php?*',route=>route.fulfill({json:[{data:{weeks:[]}}]}));
+  await page.route(origin+'/lib/ajax/service.php?*',route=>{const {year,month}=route.request().postDataJSON()[0].args;return route.fulfill({json:[{data:buildMoodleMonth(year,month,[])}]});});
   await page.reload();await settle();await open();
   check(await title.textContent()==='Otra cuenta' && await setting('course').inputValue()==='all'&&
     await font.inputValue()==='normal','Preferencias y letra aisladas por cuenta');
@@ -565,6 +743,7 @@ async page=>{
   await expand(quickDate);
   await dateBox.getByRole('button',{name:'Dentro de 1 semana'}).click();
   const priorRestore=await store();
+  await expand(quickTerm);await modeTerm.selectOption('p1');await dateTerm.fill(cutoff);await setting('apply-term').click();
   await font.selectOption('large');
   await setting('reset-presentation').click();
   check(await setting('position').isHidden()&&await setting('reset-presentation').isVisible()&&
@@ -574,10 +753,21 @@ async page=>{
     .catch(()=>{throw Error('La configuración predeterminada no se guardó');});
   const restored=await store();
   const defaults=restored['ugr2:'+origin+':99:presentation'];
+  check(defaults.termFocus==='all'&&defaults.secondTermStart===null,'Restaurar elimina la referencia y vuelve a General');
   check(defaults.mode==='tabs'&&defaults.visibleTabs.length===5&&defaults.categories.includes('proximas')&&
     !defaults.categories.includes('atrasadas')&&defaults.activityTypes.length===4&&defaults.dateRange===null,
     'Restaurar configuración restablece también las categorías, tipos y fecha');
   check(await title.textContent()===defaultTitle && Object.entries(priorRestore).filter(([k])=>!k.endsWith(':presentation'))
     .every(([k,v])=>JSON.stringify(restored[k])===JSON.stringify(v)),'Restaurar configuración sin tocar datos académicos');
-  return {passed,preferenceRequests:0,fixtureActivities:all.length,heights,font:measure};
+  await seedGuide(99);
+  const preGuide=await store();
+  await beginGuide(1);
+  await setting('guide-skip').press('Enter');await endGuide();
+  await expectProgress(99,'dismissed',0);
+  await expectProgress(42,'completed',0);
+  const postGuide=await store();
+  delete preGuide[guideKey(99)];delete postGuide[guideKey(99)];
+  requireGuide(JSON.stringify(preGuide)===JSON.stringify(postGuide)&&p5.layouts.length===4&&
+    p5.steps.join(',')==='1,1,1,1,1,2,1,2,2,3,4,5,1,1','datos o recorrido incompleto');
+  return {passed,p5,preferenceRequests:0,fixtureActivities:all.length,heights,font:measure};
 }

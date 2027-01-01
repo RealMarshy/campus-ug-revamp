@@ -1,2 +1,21 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Conservar los bytes de la edición y sus documentos.
+/content.js -text
+/core.js -text
+/styles.css -text
+/manifest.json -text
+/assets/hagalo-usted-mismo.png -text
+/assets/LICENCIA-ILUSTRACION.md -text
+/LICENSE -text
+/README.md -text
+/CHANGELOG.md -text
+/NOTAS-PARA-ESTUDIANTES.md -text
+/VERIFICACIONES.md -text
+/docs/feedback/OBSERVACIONES-MOODLE-UG.md -text
+
+# Conservar las fuentes de prueba. Excluirlas de los archivos de exportación compatibles.
+/tests/** -text
+/tests export-ignore
+/package.json export-ignore

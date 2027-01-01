@@ -2,14 +2,14 @@ async (page, baseline=false) => {
   const origin='http://127.0.0.1:8765', context=page.context(), delayIds=['1','2','3'];
   const identity='<script>M.cfg={"userid":42};</script>';
   const loaded=async p=>p.waitForFunction(()=>document.querySelector('#ugr-panel')&&!document.querySelector('[data-refresh]').disabled);
-  const waitFinal=async p=>p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled&&
-    /Actualización finalizada|Reverificación cancelada/.test(document.querySelector('.ugr-note').textContent),null,{timeout:65000});
-  const report=async(p=page)=>JSON.parse(await p.locator('#ugr-diagnostics').textContent());
+  const waitFinal=async p=>p.waitForFunction(cancelled=>!document.querySelector('[data-refresh]').disabled&&
+    ['Actualización finalizada',cancelled].some(text=>document.querySelector('.ugr-note').textContent.includes(text)),baseline?'Reverificación cancelada':'Comprobación cancelada',{timeout:65000});
+  const report=async(p=page)=>JSON.parse(await p.evaluate(()=>window.fixtureDiagnostic()));
   const metrics=async()=>JSON.parse(await page.locator('#ugr-panel').getAttribute('data-metrics'));
   const readStore=()=>page.evaluate(()=>JSON.parse(localStorage.fixture));
   const clickAll=async(p=page)=>{
     await p.evaluate(()=>{window.confirm=()=>true;});
-    await p.getByRole('button',{name:'Reverificar todo',exact:true}).click();
+    await p.getByRole('button',{name:baseline?'Reverificar todo':'Comprobar todo',exact:true}).click();
   };
 
   let mode='slow', calls={}, retriesActive=0, retryPeak=0, calendarCalls=0, lateResponses=0, rateStart=0, rateWait=0;
@@ -50,7 +50,7 @@ async (page, baseline=false) => {
     const seeded=await page.evaluate(()=>Object.values(JSON.parse(localStorage.fixture)).find(v=>v.months).months);
     const events=year===day.getFullYear()&&month===day.getMonth()+1?
       seeded[year+'-'+month].items.map(it=>({id:it.id,name:it.name,modulename:it.mod,eventtype:'due',timestart:it.due,timesort:it.due,url:it.url,course:{id:2,fullname:'Fixture'}})):[];
-    await route.fulfill({json:[{data:{weeks:[{days:[{events}]}]}}]}).catch(()=>{});
+    await route.fulfill({json:[{data:buildMoodleMonth(year,month,events)}]}).catch(()=>{});
   });
 
   await context.route(origin+'/mod/assign/view.php?*',async route=>{
@@ -105,6 +105,8 @@ async (page, baseline=false) => {
   check(retryPeak===1&&summary.retryConcurrency===1,'Recuperación secuencial');
   check(summary.recoveryDurationMs>=15000&&summary.recoveryDurationMs<75000,'Respuesta posterior a 15 s es válida en recuperación');
   check(lateResponses===3&&first.activeFailures.length===0,'Respuestas tardías no reemplazan resultados');
+  check(summary.observation.failedAttempts===3&&summary.observation.coverage.attemptedFailed===0&&
+    summary.observation.coverage.verifiedLive===40,'Tres intentos fallidos recuperados y cuarenta vistas válidas');
   check(benchmark.requests===50,'43 lecturas de actividad, seis meses y una sesión');
   const saved=await readStore();
   const autoChanges=Object.values(saved).find(v=>v.changes).changes.filter(entry=>entry.type==='auto');
@@ -132,7 +134,7 @@ async (page, baseline=false) => {
   await clickAll();
   await page.waitForFunction(()=>document.querySelector('.ugr-note').textContent.includes('Recuperando'));
   check(!(await page.locator('#ugr-panel [role="status"]').textContent()).includes('Actualización finalizada'),'Recuperación sin final prematuro');
-  await page.getByRole('button',{name:'Cancelar verificación'}).click();await waitFinal(page);
+  await page.getByRole('button',{name:'Cancelar comprobación'}).click();await waitFinal(page);
   check((await report()).lastRun.cancelled&&(await report()).lastRun.persistentErrors===0&&delayIds.filter(id=>calls[id]>1).length<=1,'Cancelar detiene la cola sin registrar otro fallo de recuperación');
   const afterCancel=(await report()).activeFailures;
   check(afterCancel.some(f=>f.recovery==='deferred')&&afterCancel.filter(f=>f.recovery==='exhausted').length===exhaustedBeforeCancel,
@@ -168,12 +170,14 @@ async (page, baseline=false) => {
 
   const persisted=await readStore();
   await page.evaluate(()=>{chrome.storage.local.set=async()=>{throw Error('QUOTA_BYTES');};});
-  await execute('clear');
+  mode='clear';calls={};await clickAll();
+  await page.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled&&
+    document.querySelector('.ugr-note').textContent.includes('Sincronización incompleta'));
   check(JSON.stringify(await readStore())===JSON.stringify(persisted)&&(await page.locator('.ugr-error').textContent()).includes('No se guardaron'),'Cuota rechazada sin pérdida ni confirmación de guardado');
 
   mode='session';calls={};
   await clickAll();
-  await page.waitForFunction(()=>JSON.parse(document.querySelector('#ugr-diagnostics').textContent).lastRun.retriesAttempted===1 &&
+  await page.waitForFunction(()=>JSON.parse(window.fixtureDiagnostic()).lastRun.retriesAttempted===1 &&
     document.querySelector('.ugr-note').textContent==='Sincronización detenida.');
   check((await report()).activeFailures.some(f=>f.code==='SESSION_EXPIRED')&&delayIds.filter(id=>calls[id]>1).length===1,'Sesión caducada detiene recuperación y oculta datos');
   return {passed,benchmark};

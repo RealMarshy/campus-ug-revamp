@@ -6,6 +6,8 @@ async page=>{
   const origin='http://127.0.0.1:8765', panel=page.locator('#ugr-panel');
   const selectors=['#ugr-title','[data-course]','[data-refresh]','[data-reverify-all]','[data-personalize]'];
   const refresh=panel.locator('[data-refresh]'), all=panel.locator('[data-reverify-all]');
+  const fullLabel=async()=>await all.innerText()==='Comprobar todo'&&
+    await all.and(panel.getByRole('button',{name:'Comprobar todo',exact:true})).count()===1;
   const personalize=panel.locator('[data-personalize]'), course=panel.locator('[data-course]');
   const cancel=panel.locator('[data-cancel]'), status=panel.locator('[data-toggle-status]');
   let passed=0, pending, reads=0, aborted=0;
@@ -25,7 +27,7 @@ async page=>{
   const same=(a,b)=>sameHeader(a,b)&&JSON.stringify(a.toolbar)===JSON.stringify(b.toolbar)&&
     JSON.stringify(a.status)===JSON.stringify(b.status);
   const screenshot=name=>page.screenshot({path:'output/playwright/header-'+name+'.png'});
-  const diagnostics=()=>panel.locator('#ugr-diagnostics').textContent().then(JSON.parse);
+  const diagnostics=()=>page.evaluate(()=>window.fixtureDiagnostic()).then(JSON.parse);
   const idle=()=>page.waitForFunction(()=>{
     const panel=document.querySelector('#ugr-panel');
     return panel&&!panel.querySelector('[data-reverify-all]').disabled&&panel.querySelector('[data-cancel]').hidden;
@@ -75,21 +77,21 @@ async page=>{
   await idle();
   const before=await snapshot();
   await screenshot('antes');
-  const cancelRole=panel.getByRole('button',{name:'Cancelar verificación',exact:true});
-  check(await cancel.isHidden()&&await cancelRole.count()===0&&await refresh.isEnabled()&&await all.isEnabled(),'Controles en reposo');
+  const cancelRole=panel.getByRole('button',{name:'Cancelar comprobación',exact:true});
+  check(await cancel.isHidden()&&await cancelRole.count()===0&&await refresh.isEnabled()&&await all.isEnabled()&&await fullLabel(),'Comprobar todo visible y accesible en reposo');
   const first=await start();
   await cancel.waitFor({state:'visible'});
   await screenshot('durante');
   const during=await snapshot();
-  check(sameHeader(before,during),'La cabecera cambia de posición al reverificar: '+JSON.stringify({antes:before.header,durante:during.header}));
+  check(sameHeader(before,during),'La cabecera cambia de posición al comprobar: '+JSON.stringify({antes:before.header,durante:during.header}));
   check(same(before,during),'El área de estado conserva el espacio de sus controles');
   check(await cancelRole.count()===1&&await cancel.evaluate(el=>!!el.closest('.ugr-list-toolbar')&&!el.disabled),
     'Cancelar está habilitado y tiene un nombre accesible en el área de estado');
-  check(await refresh.isDisabled()&&await all.isDisabled()&&await personalize.isEnabled()&&await course.isEnabled(),
-    'Actualizar y Reverificar se deshabilitan y los demás controles siguen disponibles');
+  check(await refresh.isDisabled()&&await all.isDisabled()&&await fullLabel()&&await personalize.isEnabled()&&await course.isEnabled(),
+    'Actualizar y Comprobar todo se deshabilitan y los demás controles siguen disponibles');
   await cancel.focus();
   await finish(first);
-  check(same(before,await snapshot())&&(await diagnostics()).lastRun.cancelled===false,'La operación completa restaura los controles');
+  check(same(before,await snapshot())&&(await diagnostics()).lastRun.cancelled===false&&await fullLabel(),'La operación completa restaura los controles');
   check(await personalize.evaluate(el=>el===document.activeElement),'Al terminar, el foco vuelve a Personalizar');
   await screenshot('despues');
 
@@ -110,7 +112,7 @@ async page=>{
     'Cancelar por teclado aborta la petición y detiene la revisión: '+JSON.stringify({cancelled,reads,startedReads,aborted}));
   check(same(hiddenStatus,await snapshot())&&await personalize.evaluate(el=>el===document.activeElement)&&await panel.locator('#ugr-status').isHidden(),
     'Cancelar devuelve el foco a Personalizar y conserva el resumen oculto');
-  check(await refresh.isEnabled()&&await all.isEnabled(),'Los botones vuelven a habilitarse tras cancelar');
+  check(await refresh.isEnabled()&&await all.isEnabled()&&await fullLabel(),'Los botones vuelven a habilitarse tras cancelar');
   await personalize.click();await openDeveloper();
     await status.click();await personalize.click();
 

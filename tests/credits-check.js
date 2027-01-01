@@ -68,16 +68,12 @@ async page=>{
   await page.waitForFunction(()=>document.querySelector('.ugr-credits-card').naturalWidth>0);
   check(await dialog.evaluate(el=>el.matches(':modal')),'Diálogo modal nativo');
   check(await close.evaluate(el=>el===document.activeElement),'Foco inicial en cerrar');
-  check(await dialog.locator('h4').textContent()==='Créditos:'&&
-    await dialog.locator('.ugr-credits-authors').innerText()==='Hecho por: Daniel Abel y Jonathan Peñafiel\nhttps://github.com/danieIabel\nhttps://github.com/Jonathan-hue-sudo\nRevamp por los GOATS ChatGPT y Codex\nDirigido y optimizado por Kleber Arteaga\nhttps://github.com/RealMarshy'&&
+  check(await dialog.locator('h4').textContent()==='Créditos'&&
+    await dialog.locator('.ugr-credits-authors').innerText()==="Basado en Panel de Tareas UG\nJonathan Peñafiel, coautor del proyecto original\nKleber Arteaga, dirección y optimización de Revamp\nCon asistencia de ChatGPT y Codex"&&
     await dialog.locator('strong').textContent()==='#RipMoodle'&&
     await dialog.locator('em').textContent()==='Si no nos quieren dar las herramientas...','Contenido exacto');
-  const profiles=["https://github.com/danieIabel","https://github.com/Jonathan-hue-sudo","https://github.com/RealMarshy"];
-  const links=await dialog.locator('.ugr-credits-authors a').evaluateAll(nodes=>nodes.map(link=>({
-    text:link.textContent,href:link.href,target:link.target,rel:link.rel,
-  })));
-  check(JSON.stringify(links)===JSON.stringify(profiles.map(url=>({text:url,href:url,target:'_blank',rel:'noopener noreferrer'}))),
-    'Tres perfiles correctos con apertura segura en otra pestaña');
+  check(await dialog.locator('a, [href], [role="link"]').count()===0&&
+    !/https?:\/\/|github\.com/i.test(await dialog.innerText()),'Créditos sin enlaces ni direcciones externas');
   const image=await card.evaluate(el=>{
     const {width,height}=el.getBoundingClientRect();
     return {src:el.currentSrc,natural:[el.naturalWidth,el.naturalHeight],width,height};

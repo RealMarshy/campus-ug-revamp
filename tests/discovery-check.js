@@ -49,7 +49,7 @@ async (page,_baseline,alternative,reference)=>{
         held.captured.resolve();
         await held.release.promise;
       }
-      if(status===200)await route.fulfill({json:[{data:{weeks:[{days:[{events:rows}]}]}}]});
+      if(status===200)await route.fulfill({json:[{data:buildMoodleMonth(calls[0].args.year,month,rows)}]});
       else await route.fulfill({status,body:'Error de calendario ficticio'});
       completed.push(month);
       if(completionWatch?.months.every(m=>completed.slice(completionWatch.from).includes(m))){
@@ -75,9 +75,12 @@ async (page,_baseline,alternative,reference)=>{
     return route.fulfill({status,contentType:'text/html',body:'<body id="page-mod-assign-view">'+
       '<script>M.cfg={"userid":42};</script><div class="'+state+'"></div></body>'}).catch(()=>{});
   });
-  const report=async(p=page)=>JSON.parse(await p.locator('#ugr-diagnostics').textContent()).lastRun;
-  const settled=(p=page)=>p.waitForFunction(()=>!document.querySelector('[data-refresh]')?.disabled&&
-    /Actualización finalizada|Reverificación cancelada/.test(document.querySelector('.ugr-note')?.textContent??''),null,{timeout:10000});
+  const report=async(p=page)=>JSON.parse(await p.evaluate(()=>window.fixtureDiagnostic())).lastRun;
+  const settled=(p=page)=>p.waitForFunction(cancelled=>{
+    const note=document.querySelector('.ugr-note')?.textContent??'';
+    return !document.querySelector('[data-refresh]')?.disabled&&
+      (note.includes('Actualización finalizada')||note.includes(cancelled));
+  },production?'Comprobación cancelada':'Reverificación cancelada',{timeout:10000});
   const click=(kind,p=page)=>p.evaluate(kind=>{
     window.confirm=()=>true;
     document.querySelector(kind==='all'?'[data-reverify-all]':'[data-refresh]').click();
@@ -163,13 +166,13 @@ async (page,_baseline,alternative,reference)=>{
   const currentNormal=await run();
   pass(1,currentNormal.calendar.length===(refreshesCalendar?3:0)&&currentNormal.rows===(refreshesCalendar?42:40)&&
     (await ids()).includes('41')===refreshesCalendar,'Publicación anterior a Actualizar y caché vigente');
-  pass(16,currentNormal.requests===(refreshesCalendar?6:1)&&currentNormal.activity===(refreshesCalendar?2:0),'Actualizar poco después conserva estados frescos conocidos');
+  pass(16,currentNormal.requests===(production?9:refreshesCalendar?6:1)&&currentNormal.activity===(production?5:refreshesCalendar?2:0),'Actualizar comprueba las altas y aplica el cupo de lecturas anticipadas');
   if(production)check((await report()).calendarRequested===3&&currentNormal.reused===3&&currentNormal.discovered===2&&
     (await page.locator('.ugr-note').first().textContent()).includes('3 meses consultados · 3 meses con datos guardados · 2 actividades nuevas'),
     'Resumen y diagnóstico distinguen meses consultados, caché y altas');
   await setTime(start+4*minute);
   const currentFull=await run('all');
-  pass(18,currentFull.calendar.length===6&&currentFull.activity===42&&currentFull.rows===42,'Reverificar todo tras Actualizar');
+  pass(18,currentFull.calendar.length===6&&currentFull.activity===42&&currentFull.rows===42,production?'Comprobar todo tras Actualizar':'Reverificar todo tras Actualizar');
   pass(6,(await ids()).includes('41')&&await listed(42)===1,'Publicación del mes actual');
   const newCourses=(await stored()).items.filter(it=>['41','42'].includes(it.cmid)).map(it=>it.courseId).sort();
   pass(9,newCourses.join() === '1,2','Talleres en cursos diferentes');
@@ -210,6 +213,12 @@ async (page,_baseline,alternative,reference)=>{
   await categories('entregadas');const excluded=await rows().count();
   await categories('pendientes');
   pass(36,excluded===0&&await rows().count()===42&&wire.length===filterStart,'Cambiar filtros después del alta opera sin solicitudes');
+  // A reload discards outstanding lock requests. Verify the last filter was saved first.
+  await page.waitForFunction(()=>{
+    const pref=JSON.parse(localStorage.fixture)['ugr2:'+location.origin+':42:presentation'];
+    return pref?.mode==='custom'&&pref.limit===null&&pref.course==='all'&&
+      pref.categories.length===1&&pref.categories[0]==='pendientes';
+  });
   await page.reload();await settled();
   pass(24,await listed(41)===1&&await listed(42)===1&&(await ids()).length===42,'Ambos talleres siguen tras recargar');
 
@@ -266,6 +275,7 @@ async (page,_baseline,alternative,reference)=>{
   const invisible=await run('all');
   pass(14,!(await ids()).includes('42')&&invisible.stored===40,'Evento de taller sin timesort ni timestart positivos');
   pass(15,!(await ids()).includes('43')&&invisible.calendar.length===6,'Calendario sin una actividad existente en el curso');
+  publications=publications.filter(p=>p.id!==42);
   await setTime(start+minute);
   publications.find(p=>p.id===41).hidden=false;
   publish(141,{cmid:41});publish(141,{cmid:41});
@@ -284,6 +294,10 @@ async (page,_baseline,alternative,reference)=>{
   publications=publications.filter(p=>p.id!==45);
   await run('all');
   const disappeared=await stored();
+  if(production){
+    check(await listed(41)===0,'La tarea retirada no debe figurar como próxima');
+    await page.getByRole('tab',{name:/^Sin verificar/}).click();
+  }
   pass(25,disappeared.items.some(it=>it.cmid==='41')&&!disappeared.active.includes('41')&&await listed(41)===1&&
     !disappeared.items.some(it=>it.cmid==='45'),'Desaparición tras una observación y publicación efímera entre lecturas');
 
@@ -306,8 +320,8 @@ async (page,_baseline,alternative,reference)=>{
   measurements.concurrent={sessions:concurrent.filter(x=>x.kind==='session').length,
     calendar:concurrent.filter(x=>x.kind==='calendar').length,activity:concurrent.filter(x=>x.kind==='activity').length,
     ...(production?{shared:sharedRun.calendarShared}:{})};
-  if(production)check(sharedRun.calendarRequested===0&&sharedRun.calendarReused===6&&sharedRun.calendarShared===3&&
-    sharedRun.newActivities===0,'La pestaña en espera reutiliza los tres meses y mantiene el alta');
+  if(production)check(sharedRun.calendarRequested===0&&sharedRun.checked===0&&sharedRun.shared&&sharedRun.sessionProbe==='shared'&&
+    concurrent.filter(x=>x.kind==='session').length===1&&sharedRun.newActivities===0,'La pestaña en espera reutiliza la actualización válida completa');
   await second.close();
   await settled();
 
@@ -342,8 +356,11 @@ async (page,_baseline,alternative,reference)=>{
   const statusStart=wire.length;
   await run();
   await page.getByRole('tab',{name:/Entregadas/}).click();
-  check(await rows().count()===2&&wire.slice(statusStart).filter(r=>r.kind==='activity').every(r=>r.id>40),
-    'Actualizar conserva dos entregas confirmadas con TTL vigente y evita sus lecturas HTML');
+  const statusReads=wire.slice(statusStart).filter(r=>r.kind==='activity').map(r=>r.id);
+  check(await rows().count()===2&&(production?
+    statusReads.length===5&&statusReads.includes(1)&&statusReads.includes(41)&&statusReads.includes(42):
+    statusReads.every(id=>id>40)),
+    'Actualizar conserva dos entregas confirmadas y limita las lecturas de estados vigentes');
 
   check(currentNormal.calendar.join()===(refreshesCalendar?'1,11,12':'')&&currentNormal.errors===0&&
     currentNormal.stored===(refreshesCalendar?42:40),'Comparación directa de calendario, altas y errores');
@@ -392,7 +409,29 @@ async (page,_baseline,alternative,reference)=>{
     check(retry.calendar.includes(11)&&retry.errors===0&&retry.discovered===1&&await listed(42)===1,
       'Una pulsación posterior al backoff incorpora el taller que faltaba');
     measurements.partial={shared:second.calendarShared,waiting:second.calendarWaiting,retry};
+    // The same aggregate can describe two different GET traces for the student's task.
+    baseline.pop();
+    measurements.submission=[];
+    for(const [target,publishedBefore] of [[39,true],[1,false]]){
+      publications=[];delivered.clear();
+      await page.evaluate(()=>localStorage.removeItem('fixture'));
+      await setTime(start);await page.goto(origin);await settled();
+      await setTime(start+2*minute);
+      if(publishedBefore)delivered.add(target);
+      const from=wire.length;
+      await run();
+      const details=await report();
+      const targetRead=wire.slice(from).some(r=>r.kind==='activity'&&r.id===target);
+      const row=rows().filter({has:page.locator('a[href$="?id='+target+'"]')});
+      const label=await row.locator('small').innerText();
+      check(details.refreshChecked===3&&details.refreshDeferred===36&&details.changed===0,'Contadores del caso comunicado');
+      check(targetRead===!publishedBefore&&label===(targetRead?'Vista comprobada ahora':'Verificación aplazada'),'El GET y la etiqueta local identifican la disposición');
+      delivered.add(target);
+      await run('all');await page.getByRole('tab',{name:/^Entregadas/}).click();
+      check(await listed(target)===1&&(await report()).changed===1,'La vista posterior confirma la entrega');
+      measurements.submission.push({targetRead,label,checked:details.refreshChecked,deferred:details.refreshDeferred,changed:details.changed});
+    }
   }
   check(cases.size===38,'Cobertura numerada completa: '+[...cases].sort((a,b)=>a-b).join(','));
-  return {passed:cases.size+3+(production?6:0),cases:[...cases].sort((a,b)=>a-b),measurements,peakCalendarConcurrency:peak};
+  return {passed:cases.size+3+(production?13:0),cases:[...cases].sort((a,b)=>a-b),measurements,peakCalendarConcurrency:peak};
 }

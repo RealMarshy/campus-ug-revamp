@@ -5,7 +5,7 @@ const {presentation,presentationList,titleLimit,categories,dateRange,dateBounds,
 const allTypes=['assign','quiz','forum','feedback'];
 
 test('Preferencias por defecto con ausencia, esquema futuro o tipos inválidos',()=>{
-  const defaults={schema:1,position:'hidden',mode:'tabs',categories:['proximas'],
+  const defaults={schema:1,termFocus:'all',secondTermStart:null,position:'hidden',mode:'tabs',categories:['proximas'],
     visibleTabs:categories,activityTypes:allTypes,dateRange:null,
     title:'Mis actividades · Campus UG Revamp',size:'normal',limit:null,course:'all',autoRefreshMinutes:10,appearance:'auto'};
   assert.deepEqual(presentation(),defaults);
@@ -26,7 +26,7 @@ test('Conserva las tres posiciones guardadas y la ubicación que se debe restaur
 test('Acepta una selección vacía y valida valores persistidos sin modificar el objeto original',()=>{
   const raw={schema:1,position:'bottom',mode:'custom',categories:['pendientes','invalida','pendientes','proximas'],
     title:'x'.repeat(120),size:'wide',limit:30,course:'7',irrelevant:'legacy'};
-  assert.deepEqual(presentation(raw),{schema:1,position:'bottom',mode:'custom',categories:['proximas','pendientes'],
+  assert.deepEqual(presentation(raw),{schema:1,termFocus:'all',secondTermStart:null,position:'bottom',mode:'custom',categories:['proximas','pendientes'],
     visibleTabs:categories,activityTypes:allTypes,dateRange:null,
     title:'x'.repeat(titleLimit),size:'wide',limit:30,course:'7',autoRefreshMinutes:10,appearance:'auto'});
   assert.equal(raw.categories.length,4);

@@ -38,7 +38,7 @@ async page => {
   await page.goto(origin);
   await page.waitForFunction(() => !document.querySelector('[data-refresh]').disabled &&
     document.querySelector('.ugr-note').textContent.includes('Actualización finalizada')).catch(async e=>{throw Error('Sincronización: '+await page.locator('.ugr-note[role=status]').textContent(),{cause:e});});
-  const report = JSON.parse(await page.locator('#ugr-diagnostics').textContent());
+  const report = JSON.parse(await page.evaluate(()=>window.fixtureDiagnostic()));
   const results = {
     pendingInPanel: report.lastRun.recognizedAbsences.quiz_no_attempts===1 && report.effective.unknown===0 && report.activeFailures.length===0,
     oneReadOnly: reads.length===1 && reads[0]==='GET',
@@ -228,7 +228,7 @@ async page => {
   Object.assign(results,closureCases);
   const settled=()=>page.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled &&
     document.querySelector('.ugr-note').textContent.includes('Actualización finalizada')).catch(async e=>{throw Error('Sincronización: '+await page.locator('.ugr-note[role=status]').textContent(),{cause:e});});
-  const diagnostics=async()=>JSON.parse(await page.locator('#ugr-diagnostics').textContent());
+  const diagnostics=async()=>JSON.parse(await page.evaluate(()=>window.fixtureDiagnostic()));
   const quizRow=page.locator('[data-id="quiz:2"]');
   const reverify=()=>quizRow.locator('[data-reverify]').click();
   await page.getByRole('tab',{name:/^Próximas/}).click();
@@ -281,7 +281,7 @@ async page => {
   });
   await legacy.goto(origin);
   await legacy.waitForFunction(()=>document.querySelector('.ugr-note[role=status]').textContent.startsWith('Actualización finalizada'));
-  const migration=JSON.parse(await legacy.locator('#ugr-diagnostics').textContent());
+  const migration=JSON.parse(await legacy.evaluate(()=>window.fixtureDiagnostic()));
   results.automaticSelectorUpgrade=legacyReads===1&&migration.lastRun.recovered.quiz===1&&migration.activeFailures.length===0;
   await legacy.reload();
   await legacy.waitForFunction(()=>document.querySelector('.ugr-note[role=status]').textContent.startsWith('Actualización finalizada'));
@@ -451,10 +451,10 @@ async page => {
     await quizRow.locator('.ugr-source').textContent().then(text=>text.startsWith('Cuestionario finalizado según Moodle · Tu declaración indica lo contrario · Verificado el '));
   servedQuiz=closedPage;
   await reverify();await settled();
-  results.closedPreservesCompletionAndGrade=await quizRow.isVisible()&&await quizRow.locator('.ugr-grade').textContent()==='Calificación: 0,00/10,00';
+  results.closedPreservesCompletionAndGrade=await quizRow.isVisible()&&await quizRow.locator('.ugr-grade').textContent()==='Última calificación confirmada: 0,00/10,00';
   await declaration.selectOption('');
   results.closedWithdrawalPreservesOfficial=await quizRow.isVisible()&&await declaration.count()===0&&
-    await quizRow.locator('.ugr-grade').textContent()==='Calificación: 0,00/10,00';
+    await quizRow.locator('.ugr-grade').textContent()==='Última calificación confirmada: 0,00/10,00';
   results.noStartRequests=started===0;
   const failed=Object.keys(results).filter(name=>!results[name]);
   if(failed.length)throw new Error(failed.join(', '));

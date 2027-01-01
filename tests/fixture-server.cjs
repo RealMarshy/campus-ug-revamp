@@ -1,9 +1,22 @@
 const http=require('http'),fs=require('fs'),path=require('path');
+const {buildMoodleMonth}=require('./moodle-month-helper.cjs');
 const root=path.resolve(__dirname,'..');
 const identity='<script>window.M={cfg:{"userId":42,"sesskey":"fixture123"}};</script>';
 const shim=`<script>
 const listeners=[];
-window.chrome={storage:{local:{async get(k){let d=JSON.parse(localStorage.getItem('fixture')||'{}');return k?{[k]:d[k]}:d;},async set(values){let d=JSON.parse(localStorage.getItem('fixture')||'{}');Object.assign(d,values);localStorage.setItem('fixture',JSON.stringify(d));listeners.forEach(f=>f(Object.fromEntries(Object.entries(values).map(([k,v])=>[k,{newValue:v}])),'local'));},async remove(keys){let d=JSON.parse(localStorage.getItem('fixture')||'{}');for(const k of [].concat(keys))delete d[k];localStorage.setItem('fixture',JSON.stringify(d));}},onChanged:{addListener(f){listeners.push(f);}}}};
+window.fixtureDiagnostic=()=>{
+  const detail=document.querySelector('#ugr-diagnostic'), pre=document.querySelector('#ugr-diagnostics');
+  if(pre?.textContent)return pre.textContent;
+  if(!detail||!pre)return '{}';
+  const wasOpen=detail.open;
+  detail.open=true;
+  detail.dispatchEvent(new Event('toggle'));
+  const report=pre.textContent;
+  detail.open=wasOpen;
+  if(!wasOpen)detail.dispatchEvent(new Event('toggle'));
+  return report||'{}';
+};
+window.chrome={storage:{local:{async getKeys(){return Object.keys(JSON.parse(localStorage.getItem('fixture')||'{}'));},async get(k){let d=JSON.parse(localStorage.getItem('fixture')||'{}');if(Array.isArray(k))return Object.fromEntries(k.filter(key=>Object.hasOwn(d,key)).map(key=>[key,d[key]]));return k?{[k]:d[k]}:d;},async set(values){window.fixtureAuditWrites?.('set',Object.keys(values));let d=JSON.parse(localStorage.getItem('fixture')||'{}');Object.assign(d,values);localStorage.setItem('fixture',JSON.stringify(d));listeners.forEach(f=>f(Object.fromEntries(Object.entries(values).map(([k,v])=>[k,{newValue:v}])),'local'));},async remove(keys){window.fixtureAuditWrites?.('remove',[].concat(keys));let d=JSON.parse(localStorage.getItem('fixture')||'{}');for(const k of [].concat(keys))delete d[k];localStorage.setItem('fixture',JSON.stringify(d));}},onChanged:{addListener(f){listeners.push(f);}}}};
 window.chrome.runtime={getURL(file){return new URL(file,location.origin+'/').href;}};
 </script>`;
 let counts={months:0,checks:0,session:0,forums:0}, mode='normal';
@@ -25,7 +38,7 @@ const server=http.createServer(async(req,res)=>{
  if(mode==='partial'&&month===new Date().getMonth()+1){res.statusCode=503;res.end('unavailable');return;}
  const now=new Date();let events=[];
  if(year===now.getFullYear()&&month===now.getMonth()+1)events=Array.from({length:mode==='new'?7:6},(_,n)=>({id:n+1,name:['Diseño de software','Cuestionario de redes','Foro: arquitectura','Informe atrasado','Tarea pendiente','Foro de requisitos','Actividad nueva'][n],modulename:['assign','quiz','forum','assign','assign','forum','assign'][n],eventtype:'due',url:`http://127.0.0.1:8765/mod/${['assign','quiz','forum','assign','assign','forum','assign'][n]}/view.php?id=${n+1}`,timesort:Math.floor(new Date().setHours(0,0,0,0)/1000)+(n===3?-86400:86400*(n+1)),course:{id:n%2+1,fullname:n%2?'Redes':'Ingeniería de Software'}}));
- setTimeout(()=>res.end(JSON.stringify([{data:{weeks:[{days:[{events}]}]}}])),30);return;
+ setTimeout(()=>res.end(JSON.stringify([{data:buildMoodleMonth(year,month,events)}])),30);return;
  }
  if(/^\/mod\/(assign|quiz|forum)\/view\.php$/.test(u.pathname)){counts.checks++;const id=u.searchParams.get('id');
  if(u.pathname.startsWith('/mod/forum/'))counts.forums++;
