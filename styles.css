@@ -288,6 +288,14 @@
   line-height: 1;
   cursor: pointer;
 }
+.ugr-credits-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .ugr-credits-authors a { color: var(--ugr-blue); overflow-wrap: anywhere; }
 .ugr-credits-card { display: block; width: min(250px, 100%); height: auto; margin-inline: auto; }
 /* Dark Reader reverses image filters assuming they are inside the filtered page. */

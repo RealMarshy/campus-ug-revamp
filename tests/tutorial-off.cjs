@@ -187,6 +187,10 @@ test('Las cinco pantallas orientan sobre estados reales y no prometen una verifi
       assert.match(source,/<button [^>]*data-reverify-all>Comprobar todo<\/button>/);
       assert.match(source,/data-cancel hidden>Cancelar comprobación<\/button>/);
       assert.doesNotMatch(text,/reverific/i);
+      assert.match(text,/Comprobar esta actividad.*cuando esté disponible/);
+    }
+    if(i===4){
+      assert.match(text,/Mostrar todas.*temporalmente.*filtros.*parcial.*Volver a.*Personalizar/);
     }
     assert.doesNotMatch(text,/choice|automáticamente confirma|https?:/i);
     assert.equal(t.ui('#ugr-guide-step').textContent,'Paso '+(i+1)+' de 5');

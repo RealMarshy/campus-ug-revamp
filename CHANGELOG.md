@@ -2,6 +2,26 @@
 
 Campus UG Revamp se basa en Panel de Tareas UG. La atribución completa figura en el README de la extensión.
 
+## 2.6.1 · Edición OFF
+
+- El calendario comprueba la antigüedad de cada mes al usarlo y al mostrar su estado. Una fecha de comprobación futura deja de justificar la reutilización como vigente. El panel conserva las fechas conocidas.
+- Al retroceder el reloj se vuelve a contar el intervalo automático desde una referencia válida. Una respuesta satisfactoria que llega después de activarse la cancelación por tiempo agotado ya no renueva el resultado.
+- Los intentos ordinarios de calendario respetan también el plazo indicado por el servidor al volver a la pestaña. El diagnóstico incorpora esa espera y distingue los fallos activos de los intentos del ciclo.
+- Al abrir Créditos, el lector de pantalla puede identificar el botón «Cerrar créditos» y anunciar que también puedes cerrar el diálogo con Escape.
+- La Guía rápida aclara la disponibilidad del botón individual y cómo ampliar temporalmente la lista. Se indica cuándo pueden coincidir los recuentos de una actividad.
+
+Se mantienen el permiso de almacenamiento, los sitios admitidos, los foros manuales y la comprobación individual limitada de actividades adicionales. Choice académico permanece desactivado. Se conservan el historial y la caché sin migración. La actualización automática no garantiza detección inmediata. La causa de las incidencias observadas en diciembre sigue sin determinarse.
+
+### Privacidad y recuperación
+
+Revamp consulta páginas de actividades con tu sesión. Según la configuración de Moodle, esas consultas podrían registrar visitas o contar para una condición de finalización basada en ver la actividad. Este efecto sigue sin confirmarse en Moodle UG. La extensión no envía tareas ni respuestas, no inicia cuestionarios ni publica en foros. Los datos se conservan en el perfil de Chrome, separados por sitio y cuenta.
+
+Antes de cambiar de versión, termina las operaciones en curso, guarda tus formularios y pausa las escrituras. Conserva una copia privada de los archivos y otra de los datos de la extensión. Comprueba que puedes leer la copia y que coinciden todas las claves y sus valores con el origen. El ZIP del programa no contiene tus datos. Si no puedes comprobar la copia, aplaza el cambio.
+
+Al guardar otra vez, **2.5.0 y 2.5.1** pueden eliminar la fecha de calificación (`gradeAt`) y el aviso de intento posterior sin confirmar (`quizUnfinished`). **P3-B1** puede borrar `quizUnfinished` y las entradas `choice:*` de `discoveredEvidence`. **P3-B2** puede borrar `quizUnfinished`. Volver a 2.6.0 o 2.6.1 no reconstruye lo perdido.
+
+Si necesitas recuperar datos, pausa las escrituras y resguarda aparte los cambios posteriores. Conserva intacta la copia verificada. Recupera solo en un destino vacío del mismo sitio de Moodle y de la misma cuenta. Antes de reanudar el uso, comprueba cada clave y su contenido. No hay restaurador automático.
+
 ## 2.6.0 · Edición OFF
 
 ### Actualización y seguimiento
