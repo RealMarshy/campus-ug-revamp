@@ -2,7 +2,7 @@
   'use strict';
   if (document.getElementById('ugr-panel')) return;
   const C = UGCore, CFG = C.CONFIG, MODS = C.mods, ORIGIN = location.origin;
-  const VERSION = chrome.runtime?.getManifest?.()?.version ?? '2.6.0';
+  const VERSION = chrome.runtime?.getManifest?.()?.version ?? '2.6.1';
   const session = C.identity(document);
   const prefix = `ugr2:${ORIGIN}:${session.userId}:`;
   const historyKey=prefix+'history', lockName='campus-ug-revamp:'+session.userId;
@@ -386,6 +386,8 @@
         const response=await fetch(url,{...options,credentials:'same-origin',redirect:'manual',signal:controller.signal});
         control?.observe?.();
         headersMs=performance.now()-requestStart;
+        // Una respuesta resuelta después del aborto no acredita la consulta.
+        if(timedOut&&response.ok)throw controller.signal.reason;
         if(response.type==='opaqueredirect' || response.redirected===true || (response.status>=300 && response.status<400))throw C.problem('REDIRECT');
         if(!response.ok){
           const receivedAt=response.status===429&&effPauseScope==='choice_academic'&&control?.pauseTime
@@ -416,6 +418,7 @@
         control?.observe?.();
         assertSession();
         if(wasCancelled())throw C.problem('CANCELLED');
+        if(timedOut)throw controller.signal.reason;
         if(net)net.success++;
         return withMeta
           ? Object.freeze({html:text,transport:Object.freeze({url:responseUrl,redirected:responseRedirected,origin:ORIGIN})})
@@ -1722,7 +1725,18 @@
         retired:outside&&retiredModules.has(key(it)),historical:outside&&!retiredModules.has(key(it))};
     });
   }
-  const serverWaiting=(f,now=Date.now())=>f?.code==='HTTP'&&Number.isFinite(f.details?.retryAfterMs)&&now<f.t+f.details.retryAfterMs;
+  const serverDeadline=f=>f?.code==='HTTP'&&Number.isFinite(f.details?.retryAfterMs)?f.t+f.details.retryAfterMs:0;
+  const serverWaiting=(f,now=Date.now())=>now<serverDeadline(f);
+
+  // La fecha de la copia debe ser válida también si cambió el reloj después de leerla.
+  function calendarCopy(m,now){
+    const old=cache.months[m.key], verified=calendarTimes[m.key]??old?.t;
+    if(!old)return {fresh:false,label:'sin copia'};
+    if(!Number.isFinite(verified)||verified<=0||verified>now||old.t!==verified)
+      return {fresh:false,label:'sin sello válido',invalid:true};
+    const fresh=now-verified<(m.historical?CFG.history:CFG.calendar);
+    return {fresh,label:fresh?'copia vigente':'copia vencida'};
+  }
   const failureStage=id=>id==='session'?'session':id.startsWith('calendar:')?'calendar':'activity';
   const actionable=phase=>phase==='exhausted'||phase==='action_required';
 
@@ -1990,17 +2004,15 @@
         const calendarWork=choiceRecoveryKeys.size
           ? [...targetMonths.filter(m=>!choiceRecoveryKeys.has(m.key)),...Array.from(choiceRecoveryKeys,mk=>targetByKey.get(mk))]
           : targetMonths;
-        const respectCalendarRetryAfter=periodic||(mode==='normal'&&trigger==='startup');
         await pool(calendarWork,async m=>{
           const old=cache.months[m.key], fk='calendar:'+m.key;
-          const calendarFailure=failures[fk];
-          if(!force&&calendarFailure&&(Date.now()<calendarFailure.retryAt||
-            (respectCalendarRetryAfter&&serverWaiting(calendarFailure)))){
+          const calendarFailure=failures[fk], inspectedAt=Date.now();
+          if(!force&&calendarFailure&&(inspectedAt<calendarFailure.retryAt||serverWaiting(calendarFailure,inspectedAt))){
             calendarWaiting++;
             monthResults.set(m,'en espera');
             return;
           }
-          const freshEnough=old && Date.now()-(calendarTimes[m.key]??old.t)<(m.historical?CFG.history:CFG.calendar);
+          const freshEnough=calendarCopy(m,inspectedAt).fresh;
           const refreshMonth=refresh&&!m.historical;
           const sharedMonth=refreshMonth && (calendarRefreshes[m.key]??0)>=requestedAt;
           const ordinaryNeedsMonth=force||(periodic&&!m.historical)||!freshEnough||(refreshMonth&&!sharedMonth);
@@ -3113,7 +3125,12 @@
 
   const periodicInterval=()=>preferences.autoRefreshMinutes*60e3;
   const canRunPeriodic=()=>!stopped&&!document.hidden&&periodicAnchor!==null&&periodicInterval()>0;
-  const periodicDue=()=>Math.max(periodicAnchor,lastPeriodicRun)+periodicInterval();
+  function periodicDue(){
+    const now=Date.now();
+    // Tras un retroceso reanclar una sola vez. No editar la última ejecución guardada.
+    if(periodicAnchor>now)periodicAnchor=now;
+    return Math.max(periodicAnchor,lastPeriodicRun<=now?lastPeriodicRun:0)+periodicInterval();
+  }
 
   function schedulePeriodic(){
     clearTimeout(periodicTimer);
@@ -3591,7 +3608,10 @@
       </div>
     </dialog>
     <dialog id="ugr-credits" class="ugr-credits-dialog" aria-labelledby="ugr-credits-title">
-      <button class="ugr-credits-close" type="button" aria-label="Cerrar créditos" autofocus>×</button>
+      <button class="ugr-credits-close" type="button" aria-describedby="ugr-credits-help" autofocus>
+        <span class="ugr-credits-label">Cerrar créditos</span><span aria-hidden="true">×</span>
+      </button>
+      <span id="ugr-credits-help" hidden>También puedes cerrar este diálogo con Escape.</span>
       <h4 id="ugr-credits-title">Créditos</h4>
       <p class="ugr-credits-authors">Basado en Panel de Tareas UG<br>Jonathan Peñafiel, coautor del proyecto original<br>Kleber Arteaga, dirección y optimización de Revamp<br>Con asistencia de ChatGPT y Codex</p>
       <p><strong>#RipMoodle</strong></p>
@@ -3638,11 +3658,11 @@
       {
         title:'Elige qué comprobar',
         text:'«Actualizar» busca novedades del mes actual y los dos siguientes. Puede reutilizar resultados recientes. «Comprobar todo» revisa seis meses, incluidos los tres anteriores. Vuelve a consultar tareas, cuestionarios y encuestas. Puede tardar más.',
-        tip:'¿Acabas de entregar algo? Usa el botón «Comprobar esta actividad» (⟳) de esa fila. Si la consulta falla, puede seguir visible la última entrega guardada. Mira la fecha de comprobación.'
+        tip:'¿Acabas de entregar algo? Usa el botón «Comprobar esta actividad» (⟳) de esa fila cuando esté disponible. Si la consulta falla, puede seguir visible la última entrega guardada. Mira la fecha de comprobación.'
       },
       {
         title:'Adapta el panel a tu rutina',
-        text:'Filtra por curso, fecha o tipo de actividad. En Enfoque puedes elegir un parcial. En Personalizar puedes cambiar la vista, el tamaño del texto y la apariencia.',
+        text:'Filtra por curso, fecha o tipo de actividad. En Enfoque puedes priorizar un parcial. «Mostrar todas» amplía la lista temporalmente sin quitar los filtros ni cambiar el orden del parcial. Pulsa «Volver a…» para recuperar el límite de Personalizar.',
         tip:'Vuelve a Guía rápida cuando quieras. En tu primer recorrido, Cerrar guarda el paso. Si eliges Omitir o Finalizar, la próxima vez empezarás desde el inicio.'
       }
     ];
@@ -4042,7 +4062,7 @@
     const shown=new Set(target.map(key));
     if(items.every(it=>shown.has(key(it))))
       return 'Busca «Pendiente de volver a comprobar» '+(inList?'en la lista':'en Entregadas')+'.';
-    return 'El aviso abarca todos los cursos. Para ver las filas ocultas, elige Todos los cursos, revisa Fecha, Tipos de actividad y Categorías y selecciona Sin límite en Personalizar.';
+    return 'El aviso abarca todos los cursos. Revisa el curso, Fecha, Tipos de actividad y Categorías. Si aparece «Mostrar todas», amplía la lista sin quitar los filtros. Para quitar el límite de forma permanente, elige Sin límite en Personalizar.'
   }
   function activityNotice(ids,filteredRows,list){
     if(!ids.size)return '';
@@ -4081,17 +4101,17 @@
   const monthName=new Intl.DateTimeFormat('es-EC',{month:'long',year:'numeric',timeZone:'UTC'});
   function calendarStatus(recovery){
     const pending=Object.keys(recovery).filter(id=>failureStage(id)==='calendar');
-    if(!pending.length)return {notice:'',deferred:'',detail:''};
     const names=[],deferred=[],details=[],now=Date.now();
     let outside=0;
     const windowMonths=months(now);
+    const invalid=windowMonths.filter(m=>!failures['calendar:'+m.key]&&calendarCopy(m,now).invalid);
+    const clockNote=invalid.length?' Calendario sin sello válido · '+invalid.map(m=>
+      monthName.format(Date.UTC(m.year,m.month-1,1))).join(', ')+'. Se conservan las fechas hasta comprobarlas.':'';
     for(const id of pending){
       const f=failures[id], m=windowMonths.find(month=>'calendar:'+month.key===id);
       if(!m){outside++;continue;}
       const name=monthName.format(Date.UTC(m.year,m.month-1,1));
-      const old=cache.months[m.key], verified=calendarTimes[m.key]??old?.t;
-      const copy=!old?'sin copia':!verified?'sin sello válido':
-        now-verified<(m.historical?CFG.history:CFG.calendar)?'copia vigente':'copia vencida';
+      const copy=calendarCopy(m,now).label;
       const wait=now<f.retryAt||serverWaiting(f,now);
       details.push(joinStatus(name,copy,recovery[id]==='checking'?'consulta en curso':wait?'espera activa':'espera cumplida'));
       if(actionable(recovery[id]))names.push(name);
@@ -4100,7 +4120,7 @@
     return {
       notice:names.length?'Calendario pendiente de confirmar para '+names.join(', ')+'. Consulta el diagnóstico para ver el estado de las copias.':'',
       deferred:deferred.length?'Calendario por confirmar · '+deferred.join(', '):'',
-      detail:(details.length?' Calendario pendiente de confirmar. '+details.join('. ')+'. Usar una copia guardada no confirma una actualización.':'')+
+      detail:clockNote+(details.length?' Calendario pendiente de confirmar. '+details.join('. ')+'. Usar una copia guardada no confirma una actualización.':'')+
         (outside?' Fallos de calendario fuera de la ventana actual · '+outside+'.':'')
     };
   }
@@ -5013,11 +5033,13 @@
     listToggle.setAttribute('aria-expanded',String(expandedList));
     const toggleLabel=expandedList?'Volver a '+preferences.limit:'Mostrar todas';
     if(listToggle.textContent!==toggleLabel)listToggle.textContent=toggleLabel;
+    listToggle.title=expandedList?'Volver al límite guardado en Personalizar.':
+      'Mostrar las actividades que coinciden con los filtros y conservar el orden del parcial.';
     let info=`Mostrando ${list.length} de ${view.total} actividades`;
     if(preferences.termFocus!=='all'){
       info+=` · Enfoque · ${termLabel(preferences.termFocus)} · Del otro tramo: ${view.outside}`;
       if(selected.includes('atrasadas')||view.overdueOutside)info+=` · Atrasadas del otro tramo: ${view.overdueOutside}`;
-      if(view.hiddenPending)info+=` · Pendientes fuera de las filas visibles: ${view.hiddenPending}. Puedes elegir «Sin límite» en Personalizar.`;
+      if(view.hiddenPending)info+=` · Pendientes fuera de las filas visibles: ${view.hiddenPending}. Usa «Mostrar todas» sin quitar los filtros o elige «Sin límite» en Personalizar.`;
     }
     if(listInfo.textContent!==info)listInfo.textContent=info;
     const calendar=calendarStatus(recovery);
@@ -5044,11 +5066,11 @@
       if(record.module==='forum')historicalForumFailures.push(record);
       else records.push({...record,recovery:recovery[k],...(record.stage==='activity'?{recoveryFailed:f.recoveryFailed===true}:{}),
 ...(state.store.manual[k]!==undefined?{manualOverride:true}:{}),retryInMinutes:Math.max(0,Math.ceil(
-          ((retiredModules.has(k)?C.retiredRetryAt(f):f.retryAt)-Date.now())/60000))});
+          (Math.max(retiredModules.has(k)?C.retiredRetryAt(f):f.retryAt,serverDeadline(f))-Date.now())/60000))});
     }
     // completed.gradedWithoutSubmission stays at 0 temporarily for diagnostic compatibility (deprecated in P1e-B).
     const effective={manualPending:0,unknown:0,persistentActivityFailures:0,gradedWithoutSubmission:0,completed:{automatic:0,manual:0,historical:0,historicalUnknown:0,staleAutomatic:0,gradedWithoutSubmission:0}};
-    let attention=0;
+    let attention=0,overlap=false;
     for(const {it,b} of rows){
       const status=completion(it);
       if(it.mod==='forum'&&!status.done&&state.store.manual[key(it)]!=='no')effective.manualPending++;
@@ -5057,21 +5079,27 @@
       }
       if(evaluationGrade(it)&&state.store.auto[key(it)]?.source==='moodle'&&!noOnlineSubmission(it))effective.gradedWithoutSubmission++;
       if(it.mod!=='forum'&&failures[key(it)]?.recoveryFailed)effective.persistentActivityFailures++;
-      if(actionable(recovery[key(it)]))attention++;
+      if(actionable(recovery[key(it)])){
+        attention++;
+        if(b==='desconocidas'||staleDelivered(it))overlap=true;
+      }
       if(b==='entregadas'){
         const category=staleDelivered(it)?'staleAutomatic':status.source==='historical_unknown'?'historicalUnknown':status.source==='moodle'||status.source==='heuristic'?'automatic':status.source;
         effective.completed[category]++;
       }
     }
-    panel.querySelector('[data-state-summary]').textContent=`${course==='all'?'Todos los cursos':'Curso seleccionado'} antes de los demás filtros · ${effective.unknown} sin verificar · ${effective.completed.staleAutomatic} por volver a comprobar · ${attention} requieren atención · ${effective.manualPending} foros por confirmar.`;
+    panel.querySelector('[data-state-summary]').textContent=`${course==='all'?'Todos los cursos':'Curso seleccionado'} antes de los demás filtros · ${effective.unknown} sin verificar · ${effective.completed.staleAutomatic} por volver a comprobar · ${attention} requieren atención · ${effective.manualPending} foros por confirmar.${overlap?' Los recuentos de una misma actividad pueden coincidir.':''}`;
     const counts={};for(const f of records)counts[f.code]=(counts[f.code]||0)+1;
-    const activeSummary=records.length ? Object.entries(counts).map(([code,n])=>`${C.ERROR_LABELS[code]}: ${n}`).join(' · ') : 'Sin fallos activos.';
+    const activeSummary=records.length?'Fallos activos en todos los cursos · '+Object.entries(counts).map(([code,n])=>`${C.ERROR_LABELS[code]}: ${n}`).join(' · '):'Sin fallos activos.';
+    const retryNote=records.some(f=>f.retryInMinutes===0)?' Una espera de 0 min indica que el plazo terminó. No confirma un nuevo intento.':'';
+    const noAttempts=records.some(f=>f.stage==='activity')&&lastRun.initialChecked===0
+      ?' No se comprobaron actividades en este ciclo. Se mantienen los fallos pendientes.':'';
     const sessionNotice=sessionFailure&&(connectionMessages[sessionFailure.code]||'No se pudo comprobar la sesión. Vuelve al Área personal y pulsa Actualizar.');
     displayStatus([state.error||sessionNotice,activityNotice(activityAlerts,filteredRows,list),calendar.notice].filter(Boolean).join(' '));
     const closeNote=lastRun.unknownClose>0
       ? ' El recuento de cierres sin confirmar (unknownClose) puede incluir tareas con fecha de entrega. No indica cuántas actividades están pendientes.'
       : '';
-    panel.querySelector('[data-diagnostic-summary]').textContent=`${activeSummary} · ${historicalForumFailures.length} fallos históricos de foro conservados.${cycleSummary(lastRun)}${calendar.detail}${closeNote}`;
+    panel.querySelector('[data-diagnostic-summary]').textContent=`${activeSummary} · ${historicalForumFailures.length} fallos históricos de foro conservados.${cycleSummary(lastRun)}${calendar.detail}${noAttempts}${retryNote}${closeNote}`;
     diagnosticData={version:VERSION,detectorRevision:"quiz-opening-ug-header-3",lastRun,
       autoRefreshEnabled:preferences.autoRefreshMinutes>0,autoRefreshIntervalMinutes:preferences.autoRefreshMinutes,
       lastPeriodicRun:lastPeriodicRun||null,nextPeriodicRun,lastPeriodicResult,

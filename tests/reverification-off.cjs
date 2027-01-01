@@ -29,9 +29,9 @@ const program=new vm.Script([
   cut("    const openDiagnostic=e.target.closest('[data-open-diagnostic]", "    if(e.target.closest('[data-reset-title]'))"),
   cut("    const control=e.target.closest('[data-reverify]');","    const toggle=e.target.closest('[data-toggle]')"),
   '}',
-  'globalThis.api={readCache,render,changeManual,assertSession,load,click,pending:()=>running,',
+  'globalThis.api={readCache,render,runPeriodic,schedulePeriodic,anchor:v=>{periodicAnchor=v;},changeManual,assertSession,load,click,pending:()=>running,',
   'view(p,tab){preferences=C.presentation({schema:1,autoRefreshMinutes:0,position:"top",...p});state.tab=tab;render();},',
-  'snapshot:()=>({lastRun,failures,stamps,diagnosticData,incidents,store:state.store,stopped,error:state.error,preferences,calendarTimes,off:!isAcademicChoiceEnabled()})};',
+  'snapshot:()=>({lastRun,nextPeriodicRun,failures,stamps,diagnosticData,incidents,store:state.store,stopped,error:state.error,preferences,calendarTimes,off:!isAcademicChoiceEnabled()})};',
   '})();'
 ].join('\n'),{filename:'panel-off.js'});
 
@@ -110,7 +110,7 @@ function panelDOM(document){
   }};
   return {elements,ui,list};
 }
-function tab(db,{user=42,at=start,events=[],timeout=()=>false,afterPlanMs=0,failWrite=false}={}){
+function tab(db,{user=42,at=start,events=[],timeout=()=>false,afterPlanMs=0,failWrite=false,reply,monotonic}={}){
   let now=at,identity=user,nextRead,copy,alarm;
   const log={requests:[],storage:[],timers:[],violations:[]},seen=new Map();
   const document=page(()=>identity), {elements,ui,list}=panelDOM(document);
@@ -141,7 +141,7 @@ function tab(db,{user=42,at=start,events=[],timeout=()=>false,afterPlanMs=0,fail
   }}
   const env=vm.createContext({elements,document,DOMParser,Date:Clock,location:{origin},chrome:{storage:{local}},
     navigator:{onLine:true,locks,clipboard:{async writeText(data){copy=data;}}},
-    performance:{timeOrigin:at,now:()=>now-at,getEntriesByType:()=>[]},AbortController,URL,URLSearchParams,TextEncoder,structuredClone,
+    performance:{timeOrigin:at,now:()=>monotonic?monotonic():now-at,getEntriesByType:()=>[]},AbortController,URL,URLSearchParams,TextEncoder,structuredClone,
     sessionStorage:{getItem:()=>null},clearInterval(){},clearTimeout(){},setTimeout(fn,ms){log.timers.push(ms);alarm=fn;return log.timers.length;},
     async fetch(url,opts){
       guard(C.allowsRequest(url,opts,origin)&&opts.credentials==='same-origin'&&opts.redirect==='manual','ruta');
@@ -159,6 +159,11 @@ function tab(db,{user=42,at=start,events=[],timeout=()=>false,afterPlanMs=0,fail
       }
       log.requests.push(id);
       seen.set(id,(seen.get(id)||0)+1);
+      if(reply){
+        const fire=alarm;
+        const action=reply({id,n:seen.get(id),body,fire,signal:opts.signal,move:v=>{now=v;}});
+        if(action)return action;
+      }
       if(timeout(id,seen.get(id))){alarm();guard(opts.signal.aborted,'alarma ajena');throw Error('cabeceras');}
       return {status:200,ok:true,redirected:false,headers:{get:()=>null},async text(){return body;}};
     }
@@ -834,3 +839,174 @@ test('Filtros · dos alternativas con fecha se describen por separado, sin atrib
   assert.equal(emptyMessage(t),'Con «Todos los cursos» hay 1 coincidencia. Al limpiar Fecha hay 1 coincidencia.');
   t.view({course:'7',dateRange:{to:'2026-12-14'}});assert.deepEqual(rowKeys(t),['forum:10']);
 });
+
+// 2.6.1. El reloj del documento es independiente de la espera real del equipo.
+const minute261=60000;
+function stampMonth(db,id,at){
+  db[V].calendar[id]=at;
+  db[H].changes.find(x=>x.type==='month'&&x.key===id).value.t=at;
+}
+for(const [id,ttl] of [[current,15*minute261],[older,day]]){
+  test('261 reloj en memoria y relectura, frontera de '+id,async()=>{
+    const db=fixture({changes:[failure('calendar:'+id,start-180000)]});
+    stampMonth(db,id,start);
+    const t=tab(db);await t.init();
+    for(const age of [-1,0,1,ttl-1,ttl,ttl+1]){
+      t.now(start+age);t.api.render();
+      const u=tab(db,{at:start+age});await u.init();
+      const expected=age<0?'sin sello válido':age<ttl?'copia vigente':'copia vencida';
+      for(const v of [t,u]){
+        assert.ok(v.summary.includes(expected),age+' '+v.summary);
+        assert.equal(v.diagnostic().activeFailures.length,1);
+        assert.equal(v.log.requests.length,0);
+      }
+    }
+  });
+  test('261 elegibilidad si el reloj cambia durante la consulta de sesión, '+id,async()=>{
+    for(const age of [-1,0,1,ttl-1,ttl,ttl+1]){
+      const db=fixture();stampMonth(db,id,start);
+      const t=tab(db,{reply({id,move}){if(id==='session')move(start+age);},monotonic:()=>0});
+      await t.init();
+      const result=await t.run();
+      const wanted=age<0||age>=ttl;
+      assert.equal(t.log.requests.filter(x=>x===id).length,+wanted,'edad '+age);
+      if(age<=1)assert.equal(result.calendarRequested,+wanted);
+      if(age<0){
+        const d=fixture();stampMonth(d,id,start);
+        const reader=tab(d,{at:start+age});await reader.init();await reader.run();
+        assert.deepEqual(reader.log.requests,t.log.requests);
+      }
+    }
+  });
+}
+test('261 una marca futura no borra las fechas ni invalida los otros cinco meses',async()=>{
+  const events=[event(7)],db=fixture({events,changes:[result(7,start-10000)]});
+  stampMonth(db,current,start);
+  const t=tab(db,{events});await t.init();t.now(start-1);t.api.render();
+  assert.match(t.summary,/sin sello válido/);
+  assert.equal(t.data().store.auto[activity].done,true);
+  const out=await t.run();
+  assert.deepEqual([out.calendarRequested,out.calendarReused],[1,5]);
+  assert.deepEqual(t.log.requests,['session',current]);assert.doesNotMatch(t.summary,/sin sello válido/);
+  assert.equal(t.data().calendarTimes[current],start-1);
+});
+const response261=(text,status=200)=>({status,ok:status===200,redirected:false,headers:{get:()=>null},text});
+for(const phase of ['headers','body']){
+  test('261 ignora el éxito entregado tras vencer el plazo de '+phase,async()=>{
+    const events=[event(7)],db=fixture({old:pair,events,changes:[result(7)]});
+    const before=db[V].calendar[current];
+    const t=tab(db,{events,reply({id,n,body,fire,signal}){
+      if(id!==current||n>1)return;
+      const expire=()=>{fire();assert.equal(signal.aborted,true);};
+      if(phase==='headers')expire();
+      return response261(async()=>{if(phase==='body')expire();return body;});
+    }});
+    await t.init();const a=await t.run('startup');
+    assert.equal(a.calendarErrors,1);assert.equal(a.calendarRequested,2);
+    assert.equal(a.observation.transport.calendar.success,1);
+    assert.equal(db[V].calendar[current],before);assert.equal(db[V].calendar[older],start);
+    assert.equal(t.data().failures['calendar:'+current].details.phase,phase);
+    assert.equal(t.row(activity).dataset.id,activity);
+    t.now(start+119999);const b=await t.run();
+    assert.equal(b.calendarWaiting,1);assert.equal(b.calendarRequested,0);
+    t.now(start+120000);const c=await t.run();
+    assert.equal(c.calendarRequested,1);assert.match(detail(t),/recuperado/);
+    assert.equal(t.diagnostic().activeFailures.length,0);
+    assert.equal(t.diagnostic().recentIncidents.filter(x=>x.stage==='calendar').length,1);
+  });
+}
+test('261 fallo de cuerpo sin copia y renovación posterior, cambio de identidad en vuelo',async()=>{
+  const db=fixture({missing:[current]});
+  const t=tab(db,{reply({id,n,fire}){if(id===current&&n===1)return response261(async()=>{fire();throw Error('body');});}});
+  await t.init();assert.equal((await t.run()).calendarErrors,1);
+  assert.match(t.summary,/sin copia/);assert.equal(t.diagnostic().activeFailures[0].details.phase,'body');
+  t.now(start+120000);await t.run();assert.equal(db[V].calendar[current],start+120000);
+  const pending=Promise.withResolvers(),arrived=Promise.withResolvers();
+  const old=fixture({old:[current]}),before=clone(old);
+  const u=tab(old,{reply({id,body}){if(id===current)return response261(async()=>{arrived.resolve();await pending.promise;return body;});}});
+  await u.init();const loading=u.api.load('normal');
+  await arrived.promise;u.replaceIdentity();pending.resolve();await loading;
+  assert.equal(u.data().stopped,true);assert.deepEqual(old,before);
+  assert.deepEqual(Object.keys(u.data().failures),['session']);
+  assert.equal(u.data().failures.session.code,'ACCOUNT_CHANGED');
+});
+test('261 el tiempo restante tiene en cuenta la espera indicada por el servidor',async()=>{
+  const db=fixture({old:[current],changes:[failure('calendar:'+current,start,{code:'HTTP',details:{http:429,retryAfterMs:300000}})]});
+  const t=tab(db,{at:start+120000});await t.init();
+  assert.equal((await t.run('startup')).calendarWaiting,1);
+  assert.equal(t.diagnostic().activeFailures[0].retryInMinutes,3);
+  assert.equal((await t.run()).calendarRequested,0);
+  assert.match(t.summary,/espera activa/);
+  t.now(start+300000);assert.equal((await t.run()).calendarRequested,1);
+});
+test('261 fallos activos y ciclo sin intentos, ámbitos y confirmaciones que se solapan',async()=>{
+  const t=tab(previous(2,true));await t.init();const r=await t.run();
+  assert.equal(r.initialChecked,0);
+  assert.equal(t.diagnostic().activeFailures.length,3);
+  assert.match(t.summary,/0 iniciales/);assert.match(t.summary,/intentos.*ciclo|en este ciclo/i);
+  assert.match(t.ui('[data-state-summary]').textContent,/pueden coincidir/);
+  t.view({course:'7',limit:5,activityTypes:['forum']});
+  const d=t.diagnostic();
+  assert.equal(d.effective.completed.staleAutomatic,1);
+  assert.equal(d.activeFailures.length,3);
+  assert.match(t.summary,/todos los cursos/i);
+  assert.equal(d.effective.unknown,1);
+  assert.equal(d.lastRun.unknownClose,r.unknownClose);
+});
+test('261 volver a la vista tras retroceder la hora no pospone la revisión durante días',async()=>{
+  const t=tab(fixture());await t.init();t.view({autoRefreshMinutes:10});
+  t.api.anchor(start);t.now(start-day);t.document.hidden=true;t.api.schedulePeriodic();
+  assert.equal(t.data().nextPeriodicRun,null);
+  t.document.hidden=false;t.api.runPeriodic('visible');
+  assert.equal(t.data().nextPeriodicRun,start-day+600000);
+  assert.equal(t.log.requests.length,0);
+  t.now(start-day+600000);t.api.runPeriodic('timer');await t.api.pending();
+  assert.equal(t.data().lastRun.trigger,'timer');
+  assert.equal(t.data().lastRun.manual,false);
+});
+test('261 la ayuda local describe el límite temporal sin cambiar el filtro ni el parcial',async()=>{
+  const t=tab(completedForums(16));await t.init();
+  t.view({limit:5,termFocus:'p2',secondTermStart:'2026-12-10',course:'7'});
+  const before=clone([t.log,t.data().preferences]);
+  assert.match(t.ui('[data-list-toggle]').title,/filtros.*parcial/i);
+  toggleList(t);assert.equal(t.list.length,8);
+  assert.match(t.ui('[data-list-toggle]').title,/límite/i);
+  toggleList(t);assert.equal(t.list.length,5);
+  assert.deepEqual([t.log,t.data().preferences],before);
+});
+
+test('261 recarga parcial con nueva tarea, fecha modificada y entrega confirmada',async()=>{
+  const old=event(7),updated={...old,timesort:old.timesort+86400,timestart:old.timestart+86400};
+  const db=fixture({events:[old],old:[current],changes:[result(7,start-30000,false)]});
+  const t=tab(db,{events:[updated,event(9)]});await t.init();
+  const a=await t.run('visible');
+  assert.equal(a.calendarRequested,1);
+  assert.equal(a.newActivities,1);
+  assert.deepEqual(t.log.requests.filter(x=>x.startsWith('assign:')).sort(),['assign:7','assign:9']);
+  const saved=C.readState(db,account(42),origin,start).cache;
+  assert.equal(saved.months[current].items.find(x=>x.cmid==='7').due,updated.timesort);
+  assert.equal(saved.auto[activity].done,true);
+  assert.equal(saved.auto['assign:9'].source,'moodle');
+  const other=tab(db);await other.init();await other.run();
+  assert.deepEqual(other.log.requests,['session']);assert.equal(other.data().lastRun.newActivities,0);
+  assert.deepEqual(other.data().store.auto,t.data().store.auto);
+});
+test('261 claves heredadas y señales de visita no sustituyen la identidad de la tarea',()=>{
+  const url=origin+'/mod/assign/view.php?id=',alias=url+'007';
+  const old={...event(7),url:alias};
+  assert.equal(C.item(old,origin).cmid,'007');
+  const db=fixture({changes:[result(7),{...result(7,start-1000,false),key:'assign:007'}]});
+  const a=C.readState(db,account(42),origin,start).cache.auto;
+  assert.equal(a['assign:007'].done,false);assert.equal(a[activity].done,true);
+  assert.equal(C.visitTarget(alias,origin),null);
+  const view=buildMoodleMonth(2026,12,[old],{defaultDay:13});
+  const analyzed=C.analyzeOrdinaryCalendarMonthResponse(view,origin,{year:2026,month:12});
+  assert.equal(analyzed.canRenewStamp,false);assert.equal(analyzed.items.length,0);
+  assert.equal(C.analyzeOrdinaryCalendarMonthResponse(buildMoodleMonth(2026,12,[event(7)],{defaultDay:13}),origin,{year:2026,month:12}).items.length,1);
+  assert.equal(C.allowsRequest(url+'7&id=8',{method:'GET'},origin),false);
+  const ids=new Set([activity,'assign:007']);
+  const signals=[{id:activity,t:start+1},{id:'assign:007',t:start},{id:'assign:9',t:start}];
+  assert.deepEqual(C.liveVisits(signals,ids,start),[]);
+  assert.deepEqual(C.liveVisits([...signals,{id:activity,t:start}],ids,start),[{id:activity,t:start}]);
+});
+
