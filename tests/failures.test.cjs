@@ -36,9 +36,19 @@ test('Los fallos de actividad y las redirecciones de sesión conservan la eviden
  assert.equal(base['calendar:2026-11'].recoveryFailed,undefined);
  assert.equal(C.cleanFailures({'quiz:2':{...failed,recoveryFailed:'true'}},200)['quiz:2'].recoveryFailed,undefined);
  const redirect=C.failureRecord(C.problem('REDIRECT'),null,100);
+ const netFailed={...C.failureRecord(C.problem('NETWORK'),null,100),recoveryFailed:true};
+ const timeoutFailed={...C.failureRecord(C.problem('TIMEOUT'),null,100),recoveryFailed:true};
+ const rateLimited={...C.failureRecord(C.problem('HTTP',{http:429}),null,100),recoveryFailed:true};
+ const forbidden={...C.failureRecord(C.problem('HTTP',{http:403}),null,100),recoveryFailed:true};
+ const missingId={...C.failureRecord(C.problem('IDENTITY_MISSING'),null,100),recoveryFailed:true};
  assert.equal(C.cleanFailures({session:{...redirect,attempts:5}},200).session.recoveryFailed,undefined);
  assert.equal(C.cleanFailures({session:{...redirect,recoveryFailed:true}},200).session.recoveryFailed,true);
- assert.equal(C.cleanFailures({session:failed},200).session.recoveryFailed,undefined);
+ assert.equal(C.cleanFailures({session:failed},200).session.recoveryFailed,true);
+ assert.equal(C.cleanFailures({session:netFailed},200).session.recoveryFailed,true);
+ assert.equal(C.cleanFailures({session:timeoutFailed},200).session.recoveryFailed,true);
+ assert.equal(C.cleanFailures({session:rateLimited},200).session.recoveryFailed,undefined);
+ assert.equal(C.cleanFailures({session:forbidden},200).session.recoveryFailed,undefined);
+ assert.equal(C.cleanFailures({session:missingId},200).session.recoveryFailed,undefined);
 });
 test('la visibilidad se determina por la fase, la elegibilidad y el resultado explícito',()=>{
  const issue=(code,details,extra)=>({...C.failureRecord(C.problem(code,details),null,100),...extra});
@@ -62,4 +72,72 @@ test('la visibilidad se determina por la fase, la elegibilidad y el resultado ex
  assert.equal(view(redirect,{stage:'session'}),'deferred');
  assert.equal(view(redirect,{stage:'session',scheduled:false}),'action_required');
  assert.equal(view({...redirect,recoveryFailed:true},{stage:'session'}),'exhausted');
+});
+test('sessionManualRetry aplica la política P1e-02 con umbrales exactos, Retry-After y no elegibles',()=>{
+ const t=1_000_000;
+ const rec=(code,details,attempts=1,extra={})=>({...C.failureRecord(C.problem(code,details),null,t),attempts,...extra});
+ assert.deepEqual(C.sessionManualRetry(null,t),{eligible:false,allowed:true,waitMs:0,cooldownMs:0,reason:'none'});
+
+ assert.equal(C.sessionManualRetry(rec('REDIRECT',{},1),t).allowed,true);
+ assert.equal(C.sessionManualRetry(rec('REDIRECT',{},2),t+29_999).allowed,false);
+ assert.equal(C.sessionManualRetry(rec('REDIRECT',{},2),t+29_999).waitMs,1);
+ assert.equal(C.sessionManualRetry(rec('REDIRECT',{},2),t+30_000).allowed,true);
+
+ const net1=C.sessionManualRetry(rec('NETWORK',{},1),t);
+ assert.equal(net1.eligible,true);assert.equal(net1.allowed,true);assert.equal(net1.cooldownMs,0);
+ const net2Wait=C.sessionManualRetry(rec('NETWORK',{},2),t+29_999);
+ assert.equal(net2Wait.eligible,true);assert.equal(net2Wait.allowed,false);assert.equal(net2Wait.waitMs,1);assert.equal(net2Wait.reason,'cooldown');
+ assert.equal(C.sessionManualRetry(rec('NETWORK',{},2),t+30_000).allowed,true);
+
+ assert.equal(C.sessionManualRetry(rec('TIMEOUT',{},1),t).allowed,false);
+ assert.equal(C.sessionManualRetry(rec('TIMEOUT',{},1),t+29_999).allowed,false);
+ assert.equal(C.sessionManualRetry(rec('TIMEOUT',{},1),t+30_000).allowed,true);
+
+ for(const http of [502,503,504]){
+  assert.equal(C.sessionManualRetry(rec('HTTP',{http},1),t+29_999).allowed,false);
+  assert.equal(C.sessionManualRetry(rec('HTTP',{http},1),t+30_000).allowed,true);
+  const secondWait=C.sessionManualRetry(rec('HTTP',{http},2),t+59_999);
+  assert.equal(secondWait.allowed,false);assert.equal(secondWait.cooldownMs,60_000);assert.equal(secondWait.waitMs,1);
+  assert.equal(C.sessionManualRetry(rec('HTTP',{http},2),t+60_000).allowed,true);
+ }
+
+ const raLong=C.sessionManualRetry(rec('HTTP',{http:503,retryAfterMs:90_000},1),t+89_999);
+ assert.equal(raLong.eligible,true);assert.equal(raLong.allowed,false);assert.equal(raLong.waitMs,1);assert.equal(raLong.reason,'retry_after');
+ assert.equal(C.sessionManualRetry(rec('HTTP',{http:503,retryAfterMs:90_000},1),t+90_000).allowed,true);
+ const raShort=C.sessionManualRetry(rec('HTTP',{http:503,retryAfterMs:10_000},1),t+29_999);
+ assert.equal(raShort.allowed,false);assert.equal(raShort.reason,'cooldown');
+ assert.equal(C.sessionManualRetry(rec('HTTP',{http:503,retryAfterMs:10_000},1),t+30_000).allowed,true);
+
+ const raBad=C.sessionManualRetry(rec('HTTP',{http:503,retryAfterBlocked:true},1),t+60_000);
+ assert.equal(raBad.eligible,false);assert.equal(raBad.allowed,false);assert.equal(raBad.reason,'retry_after_blocked');
+
+ for(const f of [
+  rec('HTTP',{http:429},1),
+  rec('HTTP',{http:429,retryAfterMs:1_000},1),
+  rec('HTTP',{http:429,retryAfterMs:90_000},1),
+  rec('HTTP',{http:403},1),
+  rec('HTTP',{http:500},1),
+  rec('ACCOUNT_CHANGED',{},1),
+  rec('SESSION_EXPIRED',{},1),
+  rec('IDENTITY_MISSING',{},1),
+  rec('IDENTITY_CONFLICT',{},1)
+ ]){
+  const decision=C.sessionManualRetry(f,t+60_000);
+  assert.equal(decision.eligible,false);
+  assert.equal(decision.allowed,false);
+  assert.equal(decision.reason,'not_eligible');
+ }
+});
+test('sessionManualRetry impide eludir enfriamientos al alternar códigos transitorios',()=>{
+ const t=2_000_000;
+ const rec=(code,details,extra={})=>({...C.failureRecord(C.problem(code,details),null,t),attempts:1,...extra});
+ assert.equal(C.sessionManualRetry(rec('NETWORK'),t+29_999,2).allowed,false);
+ assert.equal(C.sessionManualRetry(rec('NETWORK'),t+30_000,2).allowed,true);
+ assert.equal(C.sessionManualRetry(rec('REDIRECT'),t+29_999,2).allowed,false);
+ assert.equal(C.sessionManualRetry(rec('REDIRECT'),t+30_000,2).allowed,true);
+ const httpAfterOther=C.sessionManualRetry(rec('HTTP',{http:503}),t+59_999,2);
+ assert.equal(httpAfterOther.allowed,false);assert.equal(httpAfterOther.cooldownMs,60_000);
+ assert.equal(C.sessionManualRetry(rec('HTTP',{http:503}),t+60_000,2).allowed,true);
+ assert.equal(C.sessionManualRetry(rec('NETWORK',{},{recoveryFailed:true}),t+29_999,0).allowed,false);
+ assert.equal(C.sessionManualRetry(rec('HTTP',{http:504},{recoveryFailed:true}),t+59_999,0).allowed,false);
 });

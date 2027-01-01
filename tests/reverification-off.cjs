@@ -1,0 +1,836 @@
+'use strict';
+// POST-G31 R2. Suite explícita OFF con reloj, DOM, transporte y almacenamiento sintéticos.
+// Conserva el arranque de la lógica, los detectores, el ciclo bajo bloqueo y el render de W.
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const vm=require('node:vm');
+const {createHash}=require('node:crypto');
+const {buildMoodleMonth}=require('./moodle-month-helper.cjs');
+const C=require('../core.js');
+const input=file=>fs.readFileSync(__dirname+'/../'+file,'utf8');
+const source=input('content.js'), core=input('core.js');
+function cut(start,end){
+  const i=source.indexOf(start), j=source.indexOf(end,i+start.length);
+  assert(i>=0&&i===source.lastIndexOf(start)&&j>i,start);
+  return source.slice(i,j);
+}
+const logic=cut('(() => {','  const panel=document.createElement(');
+assert.match(logic,/const CHOICE_ACADEMIC_RELEASE_ENABLED=false;/);
+const program=new vm.Script([
+  logic,
+  'const {panel,ul,courseSelect,cancelButton,listBody,statusButton,warning,statusBlock,settings}=elements;',
+  'const titleInput={},nil=()=>{},displayDateRange=nil,displayTerm=nil,updateAppearance=nil,displayPreferences=nil;',
+  cut('  const ui=selector=>panel.querySelector(selector);','  const creditsLink='),
+  cut("  let courseSignature='';",'  function displayTitle('),
+  cut('  const termLabel=','\n'),
+  cut('  function renderDiscovered(activeCourse',"  panel.addEventListener('click',captureVisit)"),
+  'function click(e){',
+  cut("    const openDiagnostic=e.target.closest('[data-open-diagnostic]", "    if(e.target.closest('[data-reset-title]'))"),
+  cut("    const control=e.target.closest('[data-reverify]');","    const toggle=e.target.closest('[data-toggle]')"),
+  '}',
+  'globalThis.api={readCache,render,changeManual,assertSession,load,click,pending:()=>running,',
+  'view(p,tab){preferences=C.presentation({schema:1,autoRefreshMinutes:0,position:"top",...p});state.tab=tab;render();},',
+  'snapshot:()=>({lastRun,failures,stamps,diagnosticData,incidents,store:state.store,stopped,error:state.error,preferences,calendarTimes,off:!isAcademicChoiceEnabled()})};',
+  '})();'
+].join('\n'),{filename:'panel-off.js'});
+
+const origin='https://ficticio.ug.edu.ec', start=Date.UTC(2026,11,12,16), day=86400000;
+const account=id=>'ugr2:'+origin+':'+id+':', H=account(42)+'history', V=account(42)+'verification';
+const current='2026-12', older='2026-10', pair=[older,current];
+const clone=structuredClone;
+const hash=obj=>createHash('sha256').update(JSON.stringify(obj)).digest('hex');
+const failure=(key,t=start,ext={})=>({type:'failure',key,value:{
+  ...C.failureRecord(C.problem('TIMEOUT',{phase:'headers',timeoutMs:15000}),null,t),...ext}});
+function event(id,mod='assign',course=id===8?8:7){
+  const t=start/1000+86400+id;
+  return {id,modulename:mod,component:'mod_'+mod,eventtype:mod==='quiz'?'close':'due',visible:1,
+    name:'Trabajo "común" <grupo>',timesort:t,timestart:t,instance:id,url:origin+'/mod/'+mod+'/view.php?id='+id,
+    course:{id:course,fullnamedisplay:'Curso ficticio '+course}};
+}
+function fixture({events=[],old=[],missing=[],changes=[]}={}){
+  const h={schema:1,changes:[]}, v={schema:1,calendar:{},records:{}};
+  for(const m of C.calendarMonths(start)){
+    if(missing.includes(m.key))continue;
+    const t=v.calendar[m.key]=start-(old.includes(m.key)?2*day:30000);
+    const items=m.key===current?events.map(e=>({...C.item(e,origin),synced:t})):[];
+    h.changes.push({type:'month',key:m.key,value:{t,items,activeIds:items.map(it=>it.id)}});
+  }
+  h.changes.push(...changes);
+  return {[H]:h,[V]:v,[account(43)+'history']:{schema:1,changes:[]}};
+}
+const result=(id,t=start-day*3,done=true)=>({type:'auto',key:'assign:'+id,value:{done,t,source:'moodle'}});
+const manual=(id,mod='forum')=>({type:'manual',key:mod+':'+id,value:{participation:'yes',done:true,t:start-1000}});
+
+function page(user,mod='',id=0){
+  const node=textContent=>({textContent,closest:()=>null,hasAttribute:()=>false,matches:()=>false,getAttribute:()=>null,querySelector:()=>null,querySelectorAll:()=>[]});
+  const main={...node(''),contains:()=>true};
+  const review={querySelectorAll:s=>s==='tr'?[{querySelector:q=>node(q==='th'?'Estado':'Finalizado')}]:[]};
+  const submitted=id<=70||id>80;
+  const signal=submitted?'submissionstatussubmitted':'submissionstatusnew';
+  return {hidden:false,referrer:'',body:{id:mod?'page-mod-'+mod+'-view':'page-my-index',classList:mod?['cmid-'+id]:[]},
+    getElementById:()=>null,querySelector:s=>mod==='quiz'&&s.includes('#region-main')?main:null,
+    querySelectorAll(s){
+      if(s==='script:not([src])')return [{textContent:JSON.stringify({userid:user(),sesskey:'ficticia'})}];
+      if(mod==='quiz'&&s==='#region-main')return [main];
+      if(mod==='quiz'&&s==='table.quizreviewsummary')return [review];
+      if(mod==='assign'&&s.startsWith('.submissionstatussubmitted,'))return [{...node(submitted?'Enviado para calificar':'Sin entrega'),classList:{contains:v=>v===signal}}];
+      return [];
+    }};
+}
+function panelDOM(document){
+  const bySelector=new Map();
+  const element=()=>({textContent:'',dataset:{},classList:{toggle(){}},attributes:new Map(),
+    setAttribute(k,v){this.attributes.set(k,String(v));},removeAttribute(k){this.attributes.delete(k);},
+    getAttribute(k){return this.attributes.get(k)??null;},addEventListener(type,cb){this[type]=cb;},
+    querySelector(s){return s==='span'?(this.label??={}):ui(s);},querySelectorAll:()=>[],before(){},after(){},append(child){child.parentElement=this;},contains:()=>false,
+    focus(){document.activeElement=this;}});
+  function ui(s){if(!bySelector.has(s))bySelector.set(s,element());return bySelector.get(s);}
+  const elements=Object.fromEntries('panel ul courseSelect cancelButton listBody statusButton warning statusBlock settings'.split(' ').map(k=>[k,element()]));
+  bySelector.set('[data-list-body]',elements.listBody);
+  const tabs=C.categories.map(id=>{
+    const button=ui(`[data-tab="${id}"]`);
+    button.dataset.tab=id;button.id='ugr-tab-'+id;
+    button.closest=s=>s==='[data-tab]'?button:null;
+    return button;
+  });
+  ui('.ugr-tabs').contains=el=>tabs.includes(el);
+  const list=elements.ul.children=[];
+  elements.ul.insertBefore=(n,b)=>{
+    if(list.includes(n))n.remove();
+    list.splice(b?list.indexOf(b):list.length,0,n);
+  };
+  document.createElement=tag=>tag!=='template'?element():{set innerHTML(html){
+    const button=element(),id=html.match(/data-reverify="([^"]+)"/)?.[1];
+    button.dataset.reverify=id;
+    const row={...element(),html,button,querySelector:s=>s==='[data-reverify]'&&id?button:null,
+      contains:el=>el===button,remove(){if(document.activeElement===button)document.activeElement=null;list.splice(list.indexOf(row),1);},
+      replaceWith(n){const i=list.indexOf(row);row.remove();list.splice(i,0,n);}};
+    this.content={firstElementChild:row};
+  }};
+  return {elements,ui,list};
+}
+function tab(db,{user=42,at=start,events=[],timeout=()=>false,afterPlanMs=0,failWrite=false}={}){
+  let now=at,identity=user,nextRead,copy,alarm;
+  const log={requests:[],storage:[],timers:[],violations:[]},seen=new Map();
+  const document=page(()=>identity), {elements,ui,list}=panelDOM(document);
+  const guard=(ok,why)=>{if(!ok){log.violations.push(why);throw Error(why);}};
+  const local={
+    async getKeys(){log.storage.push('keys');return Object.keys(db);},
+    async get(keys){
+      guard(keys.every(k=>k.startsWith(account(user))),'lectura ajena');
+      log.storage.push('get');
+      const data=clone(Object.fromEntries(keys.filter(k=>Object.hasOwn(db,k)).map(k=>[k,db[k]])));
+      if(nextRead){const pause=nextRead;nextRead=null;await pause();}
+      return data;
+    },
+    async set(data){
+      guard(Object.keys(data).every(k=>k===account(user)+'history'||k===account(user)+'verification'),'escritura ajena');
+      if(failWrite)throw Error('almacenamiento no disponible');
+      log.storage.push('set');Object.assign(db,clone(data));
+    }
+  };
+  const locks={query:async()=>({held:[]}),async request(name,options,fn){
+    guard([account(user),'campus-ug-revamp:'+user,'campus-ug-revamp:'+user+':manual'].includes(name),'lock ajeno');
+    return (fn||options)({name});
+  }};
+  class Clock extends Date{constructor(...a){super(...(a.length?a:[now]));}static now(){return now;}}
+  class DOMParser{parseFromString(body){
+    const [,mod,id]=body.split(' ');
+    return page(()=>user,mod,Number(id));
+  }}
+  const env=vm.createContext({elements,document,DOMParser,Date:Clock,location:{origin},chrome:{storage:{local}},
+    navigator:{onLine:true,locks,clipboard:{async writeText(data){copy=data;}}},
+    performance:{timeOrigin:at,now:()=>now-at,getEntriesByType:()=>[]},AbortController,URL,URLSearchParams,TextEncoder,structuredClone,
+    sessionStorage:{getItem:()=>null},clearInterval(){},clearTimeout(){},setTimeout(fn,ms){log.timers.push(ms);alarm=fn;return log.timers.length;},
+    async fetch(url,opts){
+      guard(C.allowsRequest(url,opts,origin)&&opts.credentials==='same-origin'&&opts.redirect==='manual','ruta');
+      let id,body;
+      const {pathname,searchParams}=new URL(url);
+      if(opts.method==='POST'){
+        const {year,month}=JSON.parse(opts.body)[0].args;
+        id=year+'-'+month;
+        body=JSON.stringify([{data:buildMoodleMonth(year,month,id===current?events:[],{defaultDay:13})}]);
+      }else if(pathname==='/my/'){id='session';body='<main>';}
+      else{
+        const mod=pathname.split('/')[2],cmid=Number(searchParams.get('id'));
+        guard(['assign','quiz'].includes(mod)&&cmid>0,'módulo inesperado');
+        id=mod+':'+cmid;body='<main> '+mod+' '+cmid;
+      }
+      log.requests.push(id);
+      seen.set(id,(seen.get(id)||0)+1);
+      if(timeout(id,seen.get(id))){alarm();guard(opts.signal.aborted,'alarma ajena');throw Error('cabeceras');}
+      return {status:200,ok:true,redirected:false,headers:{get:()=>null},async text(){return body;}};
+    }
+  },{codeGeneration:{strings:false,wasm:false}});
+  vm.runInContext(core,env,{timeout:2000});
+  if(afterPlanMs){
+    // Solo avanza el reloj simulado una vez tomada la decisión real.
+    const plan=env.UGCore.planRefresh;
+    env.UGCore.planRefresh=(...args)=>{const value=plan(...args);now+=afterPlanMs;return value;};
+  }
+  program.runInContext(env,{timeout:2000});
+  const a=env.api;
+  const view=(p={},category='entregadas')=>a.view(p,category);
+  const click=(s,control={})=>a.click({target:{closest:q=>s===q?control:null}});
+  const data=()=>{
+    assert.deepEqual(log.violations,[]);
+    const d=clone(a.snapshot());
+    assert(d.off);assert(!d.error||d.stopped,d.error);return d;
+  };
+  return {log,document,ui,data,view,list,api:a,row:id=>list.find(r=>r.dataset.id===id),now:t=>{now=t;},
+    switchUser(){identity=43;assert.throws(a.assertSession);},
+    replaceIdentity(){identity=43;},
+    async init(){await a.readCache();view();},
+    async run(trigger='visible'){await a.load('normal',undefined,now,trigger);return data().lastRun;},
+    async one(row){click('[data-reverify]',row.button);await a.pending();return data().lastRun;},
+    async oldRead(){
+      const entered=Promise.withResolvers(),release=Promise.withResolvers();
+      nextRead=()=>{entered.resolve();return release.promise;};
+      const pending=a.readCache();await entered.promise;
+      return async()=>{release.resolve();await pending;a.render();};
+    },
+    diagnostic(){
+      const detail=ui('#ugr-diagnostic');
+      click('[data-open-diagnostic], [data-show-diagnostic]');detail.toggle();
+      const text=ui('#ugr-diagnostics').textContent;
+      click('[data-copy-diagnostic]');assert.equal(copy,text);
+      detail.open=false;detail.toggle();assert.equal(ui('#ugr-diagnostics').textContent,'');
+      return JSON.parse(copy);
+    },
+    get notice(){return ui('.ugr-error').textContent;},get summary(){return ui('[data-diagnostic-summary]').textContent;}
+  };
+}
+
+const activity='assign:7',other='assign:8';
+function previous(count=2,unknown=false,more=[]){
+  const events=[event(7),event(8),event(90,'forum')];
+  const changes=[result(7),result(8,start-5000),manual(90),failure('forum:90')];
+  if(count)changes.push(failure(activity));
+  if(count===2)changes.push(failure(other));
+  if(unknown){events.push(event(9));changes.push(failure('assign:9'));}
+  return fixture({events,changes:[...changes,...more]});
+}
+function proof(name,t,db){
+  const {requests,storage,timers}=t.log;
+  console.log('OFF',name,requests.length,storage.length,timers.length,hash([t.log,db,t.data().store,t.data().diagnosticData]));
+}
+test('80 iniciales, 8 TIMEOUT, 6 recuperaciones y 2 diferidas. Cuatro fallos independientes',async()=>{
+  const events=Array.from({length:110},(_,i)=>event(i+1,i===0||i>=8&&i<26?'quiz':i>=96?'forum':'assign'));
+  const old=C.calendarMonths(start).map(m=>m.key);
+  const changes=[result(7),result(8),...[81,82,83].map(i=>result(i,start-5000)),
+    ...Array.from({length:25},(_,i)=>manual(84+i,i<13?'assign':'forum'))];
+  const db=fixture({events,old,changes});
+  const t=tab(db,{events,timeout:(k,n)=>n===1&&(pair.includes(k)||k==='quiz:1'||/^assign:[2-8]$/.test(k))});
+  await t.init();
+  const a=await t.run('startup');
+  const counts=r=>[r.calendarRequested,r.calendarErrors,r.calendarWaiting,r.calendarReused,r.initialChecked,r.initialErrors,
+    r.retriesAttempted,r.recoveredAfterRetry,r.recoveryDeferred,r.observation.activityAttempts,r.observation.validViews];
+  assert.deepEqual(counts(a),[6,2,0,0,80,8,6,6,2,86,78]);
+  assert.equal(a.retryConcurrency,1);
+  assert.equal(a.detected,96);assert.equal(a.unknownClose,77);
+  assert.equal(a.observation.transport.calendar.success,4);
+  assert.equal(a.observation.transport.activity.sent,86);
+  assert.equal(a.observation.transport.activity.failed,8);
+  assert.equal(a.observation.transport.activity.success,78);
+  const firstSummary=t.summary;
+  assert.deepEqual(a.observation.coverage,{verifiedLive:78,attemptedFailed:2,cachedFresh:3,cachedDeferred:0,waitingBackoff:0,manualOnly:27,outOfCoverage:0});
+  const diag=t.data().diagnosticData;
+  assert.equal(diag.activeFailures.length,4);
+  assert(diag.activeFailures.every(f=>f.code==='TIMEOUT'&&f.details.phase==='headers'&&f.attempts===1));
+  assert.equal(diag.recentIncidents.length,10);
+  assert.equal(diag.effective.completed.staleAutomatic,2);
+  assert.equal(diag.effective.completed.manual,25);
+  assert.equal(diag.effective.manualPending,2);
+  assert.equal(diag.effective.completed.automatic,71);
+  assert.equal(diag.effective.unknown,0);
+  assert.equal(t.log.requests.filter(k=>k==='quiz:1').length,2);
+  assert.equal(new Set(t.log.requests.filter(k=>k.includes(':'))).size,80);
+  t.now(start+10000);
+  await t.api.changeManual('forum:109','yes',true);
+  assert.equal(t.data().diagnosticData.effective.completed.manual,26);
+  assert.equal(Object.keys(t.data().failures).length,4);
+  const b=await t.run();
+  assert.deepEqual(counts(b),[0,0,2,4,0,0,0,0,0,0,0]);
+  assert.equal(b.observation.coverage.waitingBackoff,2);
+  assert.equal(b.observation.coverage.cachedFresh,81);
+  assert.equal(t.data().diagnosticData.activeFailures.length,4);
+  assert.equal(t.data().incidents.length,10);
+  proof('110',t,db);
+  assert.equal(t.data().diagnosticData.effective.manualPending,1);
+  assert.match(firstSummary,/80 iniciales.*6 reintentos.*6 recuperaciones/);
+  assert.match(firstSummary,/unknownClose/);
+  assert.match(t.summary,/0 iniciales.*2 meses en espera/);
+});
+
+test('sin fallos de actividad y sin resultado previo. El foro histórico no entra en el aviso',async()=>{
+  const t=tab(previous(0));await t.init();
+  assert.equal(t.notice,'');
+  const u=tab(previous(0,true));await u.init();u.view({},'desconocidas');
+  assert.equal(u.data().diagnosticData.effective.unknown,1);
+  assert.equal(u.notice,'1 actividad sigue sin comprobarse.');
+  assert.doesNotMatch(u.row('assign:9').html,/Verificado el|Entregada según Moodle/);
+});
+test('singular y mezcla. Contadores de entrega independientes de Sin verificar',async()=>{
+  const t=tab(previous(1));await t.init();
+  assert.equal(t.data().diagnosticData.effective.unknown,0);
+  assert.equal(t.data().diagnosticData.effective.completed.staleAutomatic,1);
+  assert.match(t.notice,/volver a comprobar 1 tarea\./);
+  assert.match(t.notice,/Entregadas/);
+  const u=tab(previous(1,true));await u.init();
+  assert.match(u.notice,/volver a comprobar 1 tarea\./);
+  assert.match(u.notice,/1 actividad sigue sin comprobarse\./);
+  assert.equal(u.data().diagnosticData.effective.unknown,1);
+  assert.equal(u.data().diagnosticData.effective.completed.staleAutomatic,1);
+});
+test('plural, homónimas y orientación solo hacia una vista alcanzable',async()=>{
+  const t=tab(previous());await t.init();t.view({},'proximas');
+  assert.equal(t.ui('[data-tab="desconocidas"]').querySelector('span').textContent,0);
+  assert.match(t.notice,/volver a comprobar 2 tareas\./);
+  assert.match(t.notice,/Conservamos.*Entregadas/);
+  for(const p of [{course:'7'},{activityTypes:['forum']},{dateRange:{from:'2027-01-01'}},
+    {visibleTabs:['proximas']},{mode:'custom',categories:['proximas']}]){
+    t.view(p);
+    assert.doesNotMatch(t.notice,/en Entregadas/);
+    assert.match(t.notice,/Todos los cursos|Personalizar|filtros/);
+    if(p.course){assert.equal(t.list.length,2);assert.equal(t.data().diagnosticData.effective.completed.staleAutomatic,1);}
+    assert.equal(t.data().preferences.course,p.course||'all');
+  }
+  t.view({mode:'custom',categories:['entregadas']});
+  assert.match(t.notice,/en la lista/);
+  assert.doesNotMatch(t.notice,/en Entregadas/);
+});
+test('teclado, marca válida, ocultación de fechas y reverificación individual sin confundir homónimas',async()=>{
+  const db=previous();db[V].records[activity]={t:start-day,stateAt:start-day*3,observedAt:start};
+  const t=tab(db,{at:start+1});await t.init();
+  const row=t.row(activity);
+  assert.match(row.html,/Entregada según Moodle · Pendiente de volver a comprobar · Verificado el 11\/12\/2026/);
+  assert.match(row.html,/aria-label="Comprobar esta actividad[^"]*Curso ficticio 7[^"]*fila \d+/);
+  assert.match(t.row(other).html,/aria-label="Comprobar esta actividad[^"]*Curso ficticio 8/);
+  assert.match(row.html,/title="Comprobar esta actividad"/);
+  assert.match(row.html,/Usa «Comprobar esta actividad» \(⟳\)/);
+  assert.doesNotMatch(row.html,/<grupo>/);
+  row.button.focus();t.view({position:'hidden'});
+  assert.equal(t.document.activeElement,t.row(activity).button);
+  assert.doesNotMatch(t.row(activity).html,/Verificado el/);
+  assert.match(t.row(activity).html,/Mostrar estado/);
+  assert.equal(t.ui('[data-minimal-warning]').textContent,t.notice);
+  const run=await t.one(t.row(activity));
+  assert.equal(run.mode,'one');assert.equal(run.checked,1);
+  assert.deepEqual(t.log.requests.filter(k=>k!=='session'),[activity]);
+  assert(!t.data().failures[activity]);assert(t.data().failures[other]);
+  assert.match(t.notice,/volver a comprobar 1 tarea\./);
+  assert.equal(t.document.activeElement,t.row(activity).button);
+});
+test('apertura, reapertura y copia conservan el informe y no producen efectos adicionales',async()=>{
+  const db=previous(2,true,pair.map(m=>failure('calendar:'+m)));
+  const t=tab(db);await t.init();
+  const baseline=clone([t.log,db,t.data().store]);
+  const a=t.diagnostic();t.view({position:'hidden'});const b=t.diagnostic();
+  assert.deepEqual(a,b);
+  assert.equal(a.activeFailures.length,5);
+  assert.equal(a.historicalForumFailures.length,1);
+  assert.equal(a.effective.manualPending,0);
+  assert.equal(a.effective.completed.manual,1);
+  assert.doesNotMatch(JSON.stringify(a),/Trabajo|Curso ficticio|ficticio\.ug|assign:|2026-10|2026-12|calendar:|sesskey|userid|Verificado el/);
+  assert.deepEqual([t.log,db,t.data().store],baseline);
+  proof('copia',t,db);
+});
+test('antes, igualdad y después del plazo. El cero del diagnóstico no es un envío',async()=>{
+  for(const dt of [-1,0,1]){
+    const db=previous(1),t=tab(db,{at:start+120000+dt});await t.init();
+    assert.equal(t.data().diagnosticData.activeFailures[0].retryInMinutes,dt<0?1:0);
+    assert.equal(t.log.requests.length,0);
+    const run=await t.run();
+    assert.equal(run.initialChecked,dt<0?0:1);
+    assert.equal(t.log.requests.filter(k=>k===activity).length,dt<0?0:1);
+    assert.equal(Boolean(t.data().failures[activity]),dt<0);
+    proof('plazo'+dt,t,db);
+  }
+});
+test('aplazamiento, elegibilidad y recuperación agotada conservan la entrega confirmada',async()=>{
+  const db=previous(1),t=tab(db,{timeout:k=>k===activity});await t.init();
+  t.view({autoRefreshMinutes:10});assert.equal(t.notice,'');
+  assert.match(t.row(activity).html,/Espera activa/);
+  t.now(start+120000);t.api.render();
+  assert.match(t.row(activity).html,/Espera cumplida/);
+  const run=await t.run();
+  assert.equal(run.persistentErrors,1);
+  assert(t.data().failures[activity].recoveryFailed);
+  assert.equal(t.data().store.auto[activity].t,start-day*3);
+  assert.match(t.row(activity).html,/Recuperación agotada/);
+  assert.match(t.row(activity).html,/Pendiente de volver a comprobar/);
+  assert.match(t.notice,/volver a comprobar 1 tarea/);
+});
+test('dos meses reutilizados conservan el fallo. Un mes fuera de ventana no entra en el aviso',async()=>{
+  const db=fixture({changes:[...pair,'2025-12'].map(m=>failure('calendar:'+m,start-130000))});
+  const t=tab(db);await t.init();const r=await t.run();
+  assert.equal(r.calendarRequested,0);assert.equal(r.calendarReused,6);
+  assert.equal(t.data().diagnosticData.activeFailures.length,3);
+  assert.deepEqual(t.log.requests,['session']);
+  proof('reutilizar',t,db);
+  assert.match(t.notice,/octubre de 2026/i);assert.match(t.notice,/diciembre de 2026/i);
+  assert.match(t.summary,/copia vigente/);assert.doesNotMatch(t.notice,/2025/);
+  assert.match(t.summary,/fuera de la ventana/);
+  assert.doesNotMatch(t.notice,/tareas|Entregadas/);
+});
+test('mes anterior vencido, reciente sin copia, silencio por política y sello sin respaldo',async()=>{
+  const db=fixture({old:[older],missing:[current],changes:pair.map(m=>failure('calendar:'+m))});
+  const t=tab(db);await t.init();t.view({autoRefreshMinutes:10});
+  const r=await t.run();
+  assert.equal(r.calendarWaiting,2);assert.equal(r.calendarReused,4);
+  assert.match(t.notice,/octubre de 2026/i);
+  assert.doesNotMatch(t.notice,/diciembre de 2026/i);
+  assert.match(t.summary,/octubre de 2026.*copia vencida/i);
+  assert.match(t.summary,/diciembre de 2026.*sin copia/i);
+  assert.match(t.summary,/espera activa/i);
+  db[V].calendar[older]=start-1;
+  await t.api.readCache();t.api.render();
+  assert.equal(t.data().calendarTimes[older],0);
+  assert.match(t.summary,/sin sello válido/);
+});
+test('lectura antigua y renovación de dos meses en otra pestaña. Se conservan solo los dos fallos de tareas',async()=>{
+  const db=fixture({old:pair,changes:[...pair.map(m=>failure('calendar:'+m,start-130000)),failure(activity),failure(other)],
+    events:[event(7),event(8)]});
+  const t=tab(db);await t.init();
+  const finishOld=await t.oldRead();
+  const fresh=tab(db,{at:start+1,events:[event(7),event(8)]});await fresh.init();
+  const a=await fresh.run('startup');
+  assert.equal(a.calendarRequested,2);assert.equal(a.calendarErrors,0);
+  assert.equal(a.initialChecked,0);
+  t.now(start+2);await t.api.readCache();await finishOld();
+  assert.deepEqual(Object.keys(t.data().failures),[activity,other]);
+  const b=await t.run();
+  assert.equal(b.calendarReused,6);assert.equal(b.calendarRequested,0);
+  assert.equal(b.observation.coverage.waitingBackoff,2);
+  assert.deepEqual(t.log.requests,['session']);
+  assert.doesNotMatch(t.notice,/calendario/i);
+  assert(!t.data().incidents.length);
+  proof('otra-pestana',t,db);
+});
+test('éxito parcial al vencer, sin resurrección por incidentes ni fugas al cambiar de cuenta',async()=>{
+  const db=fixture({old:pair});
+  const t=tab(db,{timeout:(k,n)=>pair.includes(k)&&(n===1||k===older)});
+  await t.init();await t.run('startup');t.now(start+120000);
+  const b=await t.run();
+  assert.equal(b.calendarRequested,2);assert.equal(b.calendarErrors,1);
+  assert.equal(t.data().incidents.length,3);
+  assert.deepEqual(Object.keys(t.data().failures),['calendar:'+older]);
+  t.switchUser();
+  assert(t.data().stopped);assert.deepEqual(t.data().incidents,[]);
+  assert.doesNotMatch(t.notice+t.summary,/octubre|diciembre|2026/);
+  const next=tab(db,{user:43,at:start+120001});await next.init();
+  assert.deepEqual(next.diagnostic().activeFailures,[]);
+  assert.equal(next.notice,'');
+});
+test('copia tras expirar un plazo, sin envío ni renovación del sello al reabrir',async()=>{
+  const db=previous(1),t=tab(db,{at:start+119999});await t.init();
+  assert.equal(t.diagnostic().activeFailures[0].retryInMinutes,1);
+  const before=clone([t.log,db]);
+  t.now(start+120000);
+  assert.equal(t.diagnostic().activeFailures[0].retryInMinutes,0);
+  assert.deepEqual([t.log,db],before);
+  assert.match(t.row(activity).html,/Espera cumplida/);
+});
+test('la lista limitada oculta la entrega y el foco sigue a la misma fila, sin robarlo al filtro',async()=>{
+  const events=Array.from({length:8},(_,i)=>event(i+1,'assign',7));
+  const db=fixture({events,changes:[...events.map(e=>result(e.id)),failure('assign:1'),failure('assign:2')]});
+  const t=tab(db);await t.init();t.view({limit:5});
+  assert(!t.row('assign:1'));assert.doesNotMatch(t.notice,/en Entregadas/);assert.match(t.notice,/Sin límite/);
+  t.view({limit:null});assert.match(t.notice,/en Entregadas/);
+  assert.match(t.row('assign:1').html,/fila 8/);assert.match(t.row('assign:2').html,/fila 7/);
+  const filter=t.ui('[data-course]');filter.focus();t.view({course:'7',position:'hidden'});
+  assert.equal(t.document.activeElement,filter);
+});
+test('solo aviso neutro para datos aplazados. La decisión manual y el foro no son envíos de Moodle',async()=>{
+  const t=tab(previous(1,false,[failure('calendar:'+current)]));await t.init();
+  t.view({position:'hidden',autoRefreshMinutes:10},'proximas');
+  assert.equal(t.notice,'');
+  const text=t.ui('[data-coverage-summary]').textContent;
+  assert.match(text,/Pendiente de volver a comprobar.*Entregadas/);
+  assert.match(text,/diciembre de 2026/);
+  const m=tab(fixture({events:[event(7),event(90,'forum')],changes:[manual(7,'assign'),failure(activity),manual(90),failure('forum:90')]}));
+  await m.init();
+  assert.equal(m.data().diagnosticData.effective.completed.manual,2);
+  assert.doesNotMatch(m.notice,/entrega registrada|confirmación anterior/);
+  assert.doesNotMatch(m.row('forum:90').html,/data-reverify|Espera activa/);
+});
+test('un fallo con fecha futura se descarta al leer sin borrar su registro ni inventar recuperación',async()=>{
+  const db=fixture({changes:[failure('calendar:'+older,start+10),failure('calendar:'+current)]});
+  const t=tab(db);await t.init();
+  assert.deepEqual(Object.keys(t.data().failures),['calendar:'+current]);
+  t.now(start+11);await t.api.readCache();t.api.render();
+  assert.equal(Object.keys(t.data().failures).length,2);
+  assert.deepEqual(t.log.requests,[]);assert(!t.log.storage.includes('set'));
+  proof('reloj',t,db);
+});
+test('una sola acción falla y conserva la fecha y la nota. Un éxito posterior solo resuelve su actividad',async()=>{
+  const db=previous();db[V].records[activity]={t:start-day,stateAt:start-day*3,grade:'0,00/10,00',gradeAt:start-2*day};
+  const t=tab(db,{at:start+100,timeout:(k,n)=>k===activity&&n===1});await t.init();
+  const first=await t.one(t.row(activity));
+  assert.equal(first.activityErrors,1);assert.equal(first.retriesAttempted,0);
+  assert.equal(t.data().stamps[activity].gradeAt,start-2*day);
+  assert.match(t.row(activity).html,/Verificado el 11\/12\/2026/);
+  assert.match(t.row(activity).html,/Última calificación confirmada/);
+  t.now(start+200);
+  const next=await t.one(t.row(activity));
+  assert.equal(next.activityErrors,0);assert(!t.data().failures[activity]);assert(t.data().failures[other]);
+  assert.deepEqual(t.log.requests.filter(k=>k!=='session'),[activity,activity]);
+  assert.equal(t.data().incidents.length,1);
+  proof('accion',t,db);
+});
+
+// P1b/P1c. El calendario ya era conocido cuando se leyó el resultado académico.
+async function recentPanel({count=5,age=120000,since=0,timeout,more=[],afterPlanMs=0}={}){
+  const events=Array.from({length:count},(_,i)=>event(i+1));
+  const db=fixture({events,old:[current],changes:[...events.map(e=>result(e.id,start-age)),...more]});
+  if(since)db[V].lastRefreshBatchAt=start-since;
+  const t=tab(db,{events,timeout,afterPlanMs});
+  await t.init();
+  const refresh=async()=>{await t.api.load('refresh',undefined,start);return t.data().lastRun;};
+  return {t,db,refresh,text:()=>t.ui('[data-coverage-summary]').textContent,
+    reads:()=>t.log.requests.filter(k=>k.startsWith('assign:'))};
+}
+test('Actualizar explica el cupo y mantiene las lecturas y el diagnóstico al cambiar de vista',async()=>{
+  const {t,refresh,text,reads}=await recentPanel({count:4});
+  const a=await refresh();
+  assert.deepEqual(reads(),['assign:1','assign:2','assign:3']);
+  assert.equal(a.refreshDeferred,1);
+  const before=clone(t.log), prior=text();
+  for(const position of ['hidden','top','bottom']){
+    t.view({position});
+    assert.equal(text(),prior);
+    assert.match(text(),/1 aplazada por el límite de esta actualización/);
+    assert.doesNotMatch(text(),/intervalo|incidencia/);
+  }
+  assert.match(t.ui('.ugr-note').textContent,/1 verificación anticipada pendiente\b/);
+  assert.equal(t.diagnostic().lastRun.observation.batchDeferred,1);
+  assert.deepEqual(t.log.requests,before.requests);
+  assert.deepEqual(t.log.storage,before.storage);
+});
+test('Actualizar a los 15 s conserva el motivo del intervalo y no promete una hora de reintento',async()=>{
+  const {refresh,text,reads}=await recentPanel({since:15000});
+  const a=await refresh();
+  assert.deepEqual(reads(),[]);
+  assert.equal(a.observation.cooldownDeferred,5);
+  assert.match(text(),/5 aplazadas por el intervalo de 60 s entre revisiones anticipadas/);
+  assert.doesNotMatch(text(),/límite|incidencia|faltan|reintentar/i);
+});
+test('El reloj cruza el minuto después de decidir el cupo. El diagnóstico usa el instante del plan',async()=>{
+  const {refresh,text,reads}=await recentPanel({since:59999,afterPlanMs:2});
+  const a=await refresh();
+  assert.deepEqual(reads(),[]);
+  assert.deepEqual([a.observation.cooldownDeferred,a.observation.batchDeferred],[5,0]);
+  assert.match(text(),/5 aplazadas por el intervalo/);
+});
+test('Al minuto exacto se recuperan tres plazas y se muestra solo el límite aplicable',async()=>{
+  const {refresh,text,reads}=await recentPanel({since:60000});
+  const a=await refresh();
+  assert.equal(reads().length,3);
+  assert.deepEqual([a.observation.cooldownDeferred,a.observation.batchDeferred],[0,2]);
+  assert.match(text(),/2 aplazadas por el límite de esta actualización/);
+  assert.doesNotMatch(text(),/intervalo/);
+});
+test('Una incidencia de calendario puede coexistir con el límite sin duplicar actividades',async()=>{
+  const {refresh,text,reads}=await recentPanel({count:4,timeout:k=>k===current});
+  const a=await refresh();
+  assert.deepEqual(reads(),[]);
+  assert.equal(a.refreshDeferred,4);
+  assert.equal(a.observation.courtesyDeferred,3);
+  assert.match(text(),/1 aplazada por el límite de esta actualización · 3 aplazadas por una incidencia al consultar Moodle/);
+  assert.doesNotMatch(text(),/4 aplazadas|intervalo/);
+});
+test('Separa el error en espera del cupo y respeta declaraciones y cuentas',async()=>{
+  const {db,t,refresh,text,reads}=await recentPanel({count:6,more:[failure('assign:5'),manual(6,'assign')]});
+  const otherKey=account(43)+'history', original=clone(db[otherKey]);
+  const a=await refresh(), g=a.observation.coverage;
+  assert.deepEqual([g.cachedDeferred,g.waitingBackoff,g.manualOnly],[1,1,1]);
+  assert.equal(reads().length,3);
+  assert.deepEqual(db[otherKey],original);
+  assert.match(text(),/1 aplazada por el límite de esta actualización · 1 en espera de recuperación/);
+  assert.doesNotMatch(text(),/2 aplazadas/);
+  t.switchUser();
+  assert.doesNotMatch(text(),/aplazada|intervalo|límite/);
+});
+test('Sin adelantos elegibles no se muestra un motivo. Una nueva revisión retira el anterior',async()=>{
+  const fresh=await recentPanel({age:30000});
+  await fresh.refresh();
+  assert.deepEqual(fresh.reads(),[]);
+  assert.doesNotMatch(fresh.text(),/aplazada|intervalo|límite/);
+  const {t,refresh,text}=await recentPanel();
+  await refresh();assert.match(text(),/2 aplazadas/);
+  await t.run();assert.doesNotMatch(text(),/aplazada|intervalo|límite/);
+});
+
+// El desglose del último ciclo es local. El estado actual de los fallos se comprueba aparte.
+const detail=t=>t.summary.split(' Por mes · ')[1]?.split('. ')[0]||'';
+test('F5 y Actualizar distinguen las copias de cada mes, en orden incluso al cambiar de año',async()=>{
+  const t=tab(fixture());await t.init();
+  const a=await t.run('startup');
+  assert.equal(a.calendarReused,6);
+  assert.equal(detail(t).match(/copia guardada/g)?.length,6);
+  await t.api.load('refresh',undefined,start);
+  const b=t.data().lastRun;
+  assert.deepEqual([b.calendarReused,b.calendarRequested,b.calendarShared],[3,3,0]);
+  assert.deepEqual(t.log.requests,['session','session','2026-12','2027-1','2027-2']);
+  assert.equal(detail(t).split(' · ').length,6);
+  assert.match(detail(t),/septiembre de 2026 .*noviembre de 2026 \(copia guardada\).*diciembre de 2026 \(actualizado\).*enero de 2027 .*febrero de 2027 \(actualizado\)/);
+});
+
+test('Una copia reutilizada tras la espera conserva el fallo y nunca acredita recuperación',async()=>{
+  const t=tab(fixture({changes:pair.map(m=>failure('calendar:'+m,start-130000))}));
+  await t.init();await t.run();
+  assert.match(detail(t),/octubre de 2026 \(copia guardada\).*diciembre de 2026 \(copia guardada\)/);
+  assert.doesNotMatch(detail(t),/recuperado|actualizado/);
+  assert.equal(t.diagnostic().activeFailures.length,2);
+  assert.deepEqual(t.log.requests,['session']);
+});
+
+test('El ciclo separa espera, fallo y recuperación parcial confirmada sin trasladarlos a otra cuenta',async()=>{
+  const t=tab(fixture({old:pair}),{timeout:(id,n)=>pair.includes(id)&&(n===1||id===older)});
+  await t.init();await t.run('startup');
+  assert.equal(detail(t).match(/consulta fallida/g)?.length,2);
+  t.now(start+119999);await t.run();
+  assert.equal(detail(t).match(/en espera/g)?.length,2);
+  assert.equal(t.log.requests.length,4);
+  t.now(start+120000);await t.run();
+  assert.match(detail(t),/octubre de 2026 \(consulta fallida\).*diciembre de 2026 \(recuperado\)/);
+  assert.deepEqual(Object.keys(t.data().failures),['calendar:'+older]);
+  t.switchUser();
+  assert.doesNotMatch(t.summary,/Por mes|octubre|diciembre|recuperado/);
+});
+
+test('Actualizar distingue meses compartidos de la reutilización completa del resultado',async()=>{
+  const db=fixture();
+  db[V].calendarRefreshes={[current]:start};
+  const t=tab(db);await t.init();
+  await t.api.load('refresh',undefined,start-1);
+  assert.equal(t.data().lastRun.calendarShared,1);
+  assert.match(detail(t),/diciembre de 2026 \(copia compartida\).*enero de 2027 \(actualizado\)/);
+  const otherTab=tab(db,{at:start+1});await otherTab.init();
+  await otherTab.api.load('refresh',undefined,start-1);
+  assert.equal(otherTab.data().lastRun.observation.session,'shared_valid');
+  assert.deepEqual(otherTab.log.requests,[]);
+  assert.equal(detail(otherTab),'');
+  assert.match(otherTab.summary,/Resultado compartido.*sin consultas de calendario en esta pestaña/);
+});
+
+test('La copia del diagnóstico queda agregada y los filtros no originan lecturas ni escrituras',async()=>{
+  const db=fixture(),t=tab(db);await t.init();await t.run();
+  const text=detail(t),prev=clone({db,log:t.log});assert.ok(text);
+  const a=t.diagnostic();t.view({mode:'custom',position:'hidden'});const b=t.diagnostic();
+  assert.equal(detail(t),text);
+  assert.deepEqual(a.lastRun,b.lastRun);
+  assert.doesNotMatch(JSON.stringify(b),/Por mes|2026-12|2027-1|septiembre|copia guardada|actualizado|calendar:/i);
+  assert.deepEqual({db,log:t.log},prev);
+});
+
+test('Una respuesta válida con fallo de guardado deja la recuperación sin confirmar',async()=>{
+  const db=fixture({old:[older],changes:[failure('calendar:'+older,start-130000)]});
+  const t=tab(db,{failWrite:true});await t.init();
+  const prev=clone(db);
+  await t.api.load('normal',undefined,start,'startup');
+  const currentState=t.api.snapshot();
+  assert.ok(currentState.lastRun.persistFailed);
+  assert.ok(currentState.failures['calendar:'+older]);
+  assert.match(detail(t),/octubre de 2026 \(sin confirmar\)/);
+  assert.doesNotMatch(detail(t),/recuperado|actualizado/);
+  assert.deepEqual(db,prev);
+  assert.deepEqual(t.log.violations,[]);
+});
+
+test('La verificación de una sola fila sustituye el detalle mensual anterior',async()=>{
+  const t=tab(previous(0));await t.init();await t.run();
+  assert.ok(detail(t));
+  const r=await t.one(t.row(activity));
+  assert.equal(r.mode,'one');
+  assert.equal(detail(t),'');
+});
+
+const listToggle='[data-list-toggle]';
+function toggleList(t){
+  t.api.click({target:{closest:s=>s===listToggle?t.ui(s):null}});
+}
+const rowKeys=t=>t.list.map(row=>row.dataset.id);
+function completedForums(count){
+  const events=Array.from({length:count},(_,i)=>event(i+1,'forum',i%2+7));
+  return fixture({events,changes:events.map(e=>manual(e.id))});
+}
+
+test('P1d · 5 de 86, todas y vuelta a 5, sin tráfico, temporizadores ni cambios guardados',async()=>{
+  const db=completedForums(86),t=tab(db);await t.init();
+  const all=rowKeys(t);assert.equal(all.length,86);
+  t.view({limit:5});
+  const button=t.ui(listToggle),before=clone([db,t.log]);
+  assert.equal(button.hidden,false);assert.equal(button.textContent,'Mostrar todas');
+  assert.deepEqual(rowKeys(t),all.slice(0,5));
+  button.focus();toggleList(t);t.api.render();
+  assert.deepEqual(rowKeys(t),all);assert.equal(t.data().preferences.limit,5);
+  assert.equal(button.textContent,'Volver a 5');
+  assert.equal(t.ui('[data-list-info]').textContent,'Mostrando 86 de 86 actividades');
+  toggleList(t);assert.deepEqual(rowKeys(t),all.slice(0,5));
+  assert.equal(t.document.activeElement,button);
+  assert.deepEqual([db,t.log],before);
+});
+
+test('P1d · la ampliación respeta el curso, la fecha, el tipo, las categorías y el parcial',async()=>{
+  const db=completedForums(28),t=tab(db);await t.init();
+  const p={limit:5,course:'7',mode:'custom',categories:['entregadas'],activityTypes:['forum'],
+    termFocus:'p1',secondTermStart:'2026-12-14',dateRange:{from:'2026-12-12',to:'2026-12-14'}};
+  t.view({...p,limit:null});const expected=rowKeys(t);
+  assert.equal(expected.length,14);
+  for(const change of [{course:'8'},{dateRange:null},{activityTypes:['forum','assign']},
+    {categories:['entregadas','proximas']},{termFocus:'p2'},{secondTermStart:'2026-12-15'},{limit:10},{mode:'tabs'}]){
+    t.view(p);toggleList(t);assert.deepEqual(rowKeys(t),expected);
+    t.view({...p,...change});assert.equal(t.list.length,change.limit??5);
+    t.view(p);assert.deepEqual(rowKeys(t),expected.slice(0,5));
+  }
+  t.view({...p,activityTypes:[]});toggleList(t);assert.equal(t.list.length,0);
+  assert.equal(t.ui(listToggle).hidden,true);
+});
+
+test('P1d · el límite se restablece entre pestañas, al reducirse el catálogo y al salir de la cuenta',async()=>{
+  const db=completedForums(11),a=tab(db),b=tab(db);await a.init();await b.init();
+  const p={limit:10};
+  a.view(p);b.view(p);toggleList(a);b.api.render();
+  assert.equal(a.list.length,11);assert.equal(b.list.length,10);
+  a.view(p,'proximas');assert.equal(a.ui(listToggle).hidden,true);
+  a.view(p);assert.equal(a.list.length,10);toggleList(a);
+  Object.assign(db,completedForums(10));await a.api.readCache();a.api.render();
+  assert.equal(a.ui(listToggle).hidden,true);assert.equal(a.list.length,10);
+  Object.assign(db,completedForums(11));await a.api.readCache();a.api.render();
+  assert.equal(a.list.length,10);assert.equal(a.ui(listToggle).hidden,false);
+  a.view({limit:null});assert.equal(a.ui(listToggle).hidden,true);
+  a.view(p);toggleList(a);a.switchUser();toggleList(a);
+  assert(a.data().stopped);assert.equal(a.ui(listToggle).hidden,true);assert.equal(a.list.length,0);
+});
+
+test('P1d · el aviso de entrega pendiente de revisión sigue las filas realmente visibles',async()=>{
+  const events=Array.from({length:8},(_,i)=>event(i+1,'assign',7));
+  const t=tab(fixture({events,changes:[...events.map(e=>result(e.id)),failure('assign:1')]}));
+  await t.init();t.view({limit:5});assert.match(t.notice,/Sin límite/);
+  toggleList(t);assert.match(t.notice,/en Entregadas/);assert.match(t.row('assign:1').html,/fila 8/);
+  toggleList(t);assert.match(t.notice,/Sin límite/);assert(!t.row('assign:1'));
+});
+
+const categoryButton=(t,id)=>t.ui(`[data-tab="${id}"]`);
+function categoryKey(t,key,options={}){
+  const e={key,target:t.document.activeElement,preventDefault(){this.defaultPrevented=true;},
+    stopPropagation(){this.stopped=true;},...options};
+  t.ui('.ugr-tabs').keydown?.(e);
+  return !!e.defaultPrevented;
+}
+function checkCategory(t,id){
+  const buttons=C.categories.map(k=>categoryButton(t,k));
+  const active=buttons.filter(b=>b.getAttribute('aria-selected')==='true');
+  assert.deepEqual(active.map(b=>b.dataset.tab),id?[id]:[]);
+  assert.deepEqual(buttons.filter(b=>b.tabIndex===0),active);
+  for(const b of buttons)if(!active.includes(b))assert.equal(b.tabIndex,-1);
+  const body=t.ui('[data-list-body]');
+  assert.equal(body.getAttribute('role'),id?'tabpanel':null);
+  assert.equal(body.getAttribute('aria-labelledby'),id?'ugr-tab-'+id:null);
+}
+
+test('Categorías · las flechas recorren las visibles, cierran el ciclo y conservan los datos',async()=>{
+  const db=completedForums(8),t=tab(db);await t.init();
+  t.view({limit:5,visibleTabs:['proximas','entregadas','desconocidas']});
+  const before=clone([db,t.log]),ids=rowKeys(t);
+  categoryButton(t,'entregadas').focus();checkCategory(t,'entregadas');
+  for(const [key,id] of [['ArrowRight','desconocidas'],['ArrowRight','proximas'],['ArrowLeft','desconocidas'],
+    ['Home','proximas'],['End','desconocidas'],['ArrowLeft','entregadas']]){
+    assert(categoryKey(t,key));checkCategory(t,id);
+    assert.equal(t.document.activeElement,categoryButton(t,id));
+    assert.deepEqual(rowKeys(t),id==='entregadas'?ids:[]);
+  }
+  assert.deepEqual([db,t.log],before);
+});
+
+test('Categorías · al desaparecer la activa el foco se recupera solo si estaba en las pestañas',async()=>{
+  const t=tab(completedForums(8));await t.init();
+  categoryButton(t,'entregadas').focus();
+  t.view({visibleTabs:['pendientes']});
+  assert.equal(t.document.activeElement,categoryButton(t,'pendientes'));checkCategory(t,'pendientes');
+  assert(categoryKey(t,'ArrowLeft'));checkCategory(t,'pendientes');
+  t.view({visibleTabs:[]});
+  assert.equal(t.document.activeElement,t.ui('[data-quick-filter="categories"]'));checkCategory(t,null);
+  const filter=t.ui('[data-course]');filter.focus();
+  t.view({});checkCategory(t,'entregadas');assert.equal(t.document.activeElement,filter);
+  t.view({mode:'custom',categories:['entregadas']});checkCategory(t,null);
+  assert.equal(t.document.activeElement,filter);assert.equal(t.list.length,8);
+});
+
+test('Categorías · los atajos ajenos, las flechas verticales y la lista simple quedan libres',async()=>{
+  const t=tab(completedForums(8));await t.init();t.view({limit:5});toggleList(t);
+  categoryButton(t,'entregadas').focus();
+  for(const key of ['Tab','ArrowUp','ArrowDown','Escape','a'])assert(!categoryKey(t,key));
+  for(const flag of ['shiftKey','altKey','metaKey','ctrlKey','isComposing'])assert(!categoryKey(t,'ArrowRight',{[flag]:true}));
+  checkCategory(t,'entregadas');assert.equal(t.list.length,8);
+  categoryKey(t,'ArrowLeft');categoryKey(t,'ArrowRight');assert.equal(t.list.length,5);
+  t.view({mode:'custom',categories:['entregadas']});checkCategory(t,null);
+  assert(!categoryKey(t,'End',{target:categoryButton(t,'entregadas')}));assert.equal(t.list.length,8);
+});
+
+test('Categorías · cambiar de cuenta antes de pulsar la flecha retira la vista anterior',async()=>{
+  const t=tab(completedForums(8));await t.init();
+  categoryButton(t,'entregadas').focus();const before=clone(t.log);
+  t.replaceIdentity();categoryKey(t,'ArrowRight');
+  assert(t.data().stopped);assert.equal(t.list.length,0);
+  assert.deepEqual(t.log.requests,before.requests);assert.deepEqual(t.log.storage,before.storage);
+});
+
+const emptyMessage=t=>t.ui('[data-empty-message]').textContent;
+test('Filtros · la fecha explica el vacío con el total de la categoría antes del límite',async()=>{
+  const db=completedForums(86),t=tab(db);await t.init();
+  const before=clone([db,t.log]),prefs={limit:5,dateRange:{from:'2027-01-01'}};
+  t.view(prefs);
+  assert.equal(t.list.length,0);
+  assert.match(emptyMessage(t),/rango de fechas seleccionado.*Al limpiar Fecha hay 86 coincidencias\./);
+  assert.equal(t.ui('[data-list-body]').getAttribute('aria-describedby'),'ugr-empty-message');
+  assert.equal(t.ui(listToggle).hidden,true);
+  t.view({limit:5});
+  assert.equal(t.list.length,5);assert.equal(emptyMessage(t),'');
+  assert.equal(t.ui('[data-list-body]').getAttribute('aria-describedby'),null);
+  assert.deepEqual([db,t.log],before);
+});
+
+test('Filtros · al cambiar solo curso o solo tipo se mantiene el resto y las alternativas no se suman',async()=>{
+  const db=fixture({events:[event(1),event(2),event(3,'forum',8),event(4,'forum',8),event(5,'forum',8)],
+    changes:[result(1),result(2),manual(3),manual(4),manual(5)]});
+  const t=tab(db);await t.init();
+  const before=clone([db,t.log]),p={course:'7',activityTypes:['forum'],dateRange:{from:'2026-12-13',to:'2026-12-13'}};
+  t.view(p);
+  assert.equal(emptyMessage(t),'Con «Todos los cursos» hay 3 coincidencias. Con todos los tipos hay 2 coincidencias.');
+  t.view({...p,course:'all'});assert.equal(t.list.length,3);
+  t.view({...p,activityTypes:undefined});assert.equal(t.list.length,2);
+  assert.deepEqual([db,t.log],before);
+});
+
+test('Filtros · si un solo cambio no basta, se distingue la combinación de una categoría vacía',async()=>{
+  const t=tab(completedForums(6));await t.init();
+  const p={activityTypes:['assign'],dateRange:{to:'2026-12-12'}};
+  t.view(p);
+  assert.equal(emptyMessage(t),'Hay 6 actividades antes de filtrar. Revisa en conjunto Tipos de actividad y Fecha.');
+  t.view(p,'atrasadas');assert.equal(emptyMessage(t),'Nada por aquí.');
+  t.view({activityTypes:[]});assert.match(emptyMessage(t),/al menos un tipo/);
+  t.view({visibleTabs:[]});assert.match(emptyMessage(t),/al menos una categoría/);
+});
+
+test('Filtros · la lista simple cuenta una vez cada coincidencia y retira el aviso al cambiar de cuenta',async()=>{
+  const db=fixture({events:[event(1,'forum',8),event(2,'forum',7)],changes:[manual(2)]});
+  const t=tab(db);await t.init();
+  const before=clone([db,t.log]);
+  t.view({mode:'custom',categories:['proximas','pendientes'],course:'7'});
+  assert.equal(emptyMessage(t),'Con «Todos los cursos» hay 1 coincidencia.');
+  assert.deepEqual([db,t.log],before);
+  t.switchUser();t.api.render();
+  assert(t.data().stopped);assert.doesNotMatch(emptyMessage(t),/coincidencia|antes de filtrar/);
+  assert.equal(t.ui('[data-list-body]').getAttribute('aria-describedby'),null);
+});
+
+test('Filtros · dos alternativas con fecha se describen por separado, sin atribuir el vacío solo al rango',async()=>{
+  const later=event(10,'forum',7);later.timesort+=86400;later.timestart+=86400;
+  const t=tab(fixture({events:[later,event(11,'forum',8)],changes:[manual(10),manual(11)]}));await t.init();
+  t.view({course:'7',dateRange:{to:'2026-12-13'}});
+  assert.equal(emptyMessage(t),'Con «Todos los cursos» hay 1 coincidencia. Al limpiar Fecha hay 1 coincidencia.');
+  t.view({course:'7',dateRange:{to:'2026-12-14'}});assert.deepEqual(rowKeys(t),['forum:10']);
+});

@@ -11,7 +11,7 @@ async page=>{
   const palette=()=>panel.getAttribute('data-ugr-palette');
   const expectTheme=mode=>page.waitForFunction(mode=>document.querySelector('#ugr-panel').dataset.ugrTheme===mode,mode);
   const metrics=async()=>JSON.parse(await panel.getAttribute('data-metrics'));
-  const diag=async()=>JSON.parse(await panel.locator('#ugr-diagnostics').textContent());
+  const diag=async()=>JSON.parse(await page.evaluate(()=>window.fixtureDiagnostic()));
   const store=()=>page.evaluate(()=>JSON.parse(localStorage.fixture));
   const storedMode=mode=>page.waitForFunction(mode=>JSON.parse(localStorage.fixture)
     ['ugr2:'+location.origin+':42:presentation']?.appearance===mode,mode);
@@ -43,7 +43,8 @@ async page=>{
   // Leave time for the synchronization's already-scheduled progress render.
   await page.waitForTimeout(150);
   check(await picker.inputValue()==='auto'&&await theme()==='light','Moodle claro y modo automático por defecto');
-  const before=await metrics(), oldData=await store(), beforeDiagnostic=await diag();
+  const initial=await metrics(), oldData=await store(), beforeDiagnostic=await diag(), before=await metrics();
+  if(before.requests!==initial.requests||before.renders!==initial.renders+1)throw Error('Lectura inicial de diagnóstico inesperada');
   await page.evaluate(()=>{window.fixtureAppearanceRow=document.querySelector('.ugr-item');});
   const observedRequests=[];
   page.on('request',request=>observedRequests.push(request.url()));
@@ -136,7 +137,7 @@ async page=>{
     const delay=`{
       const originalGet=chrome.storage.local.get;
       chrome.storage.local.get=async key=>{
-        if(key?.endsWith(':presentation'))await new Promise(resolve=>{window.releaseAppearance=resolve;});
+        if(typeof key==='string'&&key.endsWith(':presentation'))await new Promise(resolve=>{window.releaseAppearance=resolve;});
         return originalGet(key);
       };
     }\n`;
@@ -155,7 +156,7 @@ async page=>{
   await secondary.close();
   check(await theme()==='dark','Otra pestaña carga la preferencia de la cuenta');
   await page.evaluate(()=>fetch('/mode?value=other'));
-  await page.route('http://127.0.0.1:8765/lib/ajax/service.php?*',route=>route.fulfill({json:[{data:{weeks:[]}}]}));
+  await page.route('http://127.0.0.1:8765/lib/ajax/service.php?*',route=>{const {year,month}=route.request().postDataJSON()[0].args;return route.fulfill({json:[{data:buildMoodleMonth(year,month,[])}]});});
   await page.reload();await idle();await open();
   check(await picker.inputValue()==='auto'&&await theme()==='light','La segunda cuenta conserva su propio valor');
   await page.evaluate(()=>{

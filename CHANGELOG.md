@@ -1,8 +1,54 @@
 # Historial de cambios
 
-Este historial resume las versiones de Revamp, derivado de [Panel de Tareas UG](https://github.com/danieIabel/campus-ug).
+Campus UG Revamp se basa en Panel de Tareas UG. La atribución completa figura en el README de la extensión.
 
-## 2.5.1 (desarrollo)
+## 2.6.0 · Edición OFF
+
+### Actualización y seguimiento
+
+- El panel indica el progreso de la sincronización, el uso del almacenamiento y la antigüedad de las comprobaciones. Distingue lo revisado en el último ciclo de los datos guardados y las verificaciones aplazadas.
+- **Actualizar** revisa el mes actual y los dos siguientes del calendario. Puede reutilizar datos guardados y adelantar hasta tres comprobaciones por cuenta y lote. Explica la espera por cupo, intervalo o incidencia. Entre lotes con revisiones adelantadas hay un minuto de espera. Las comprobaciones ordinarias se cuentan aparte. Dos pestañas de la misma cuenta pueden compartir resultados válidos cuando coinciden las condiciones.
+- La revisión gradual incluye actividades antiguas, retiradas o verificables sin fecha de vencimiento. Una visita reciente puede dar prioridad a la actividad sin marcarla como realizada.
+- Si falla la renovación, la última entrega conocida puede seguir visible con una indicación para volver a comprobarla. El diagnóstico detalla por mes qué se consultó, se reutilizó, quedó en espera, falló o se recuperó. La falta de una fecha de cierre no determina que haya una tarea pendiente.
+- En **Actividades adicionales del curso**, el panel aprovecha páginas ya consultadas. El botón **⟳ Comprobar** permite revisar una sola actividad de esa sección. Se da prioridad al calendario cuando hay coincidencias. El panel distingue el último intento del resultado válido y deja de mostrar las esperas vencidas al actualizar la vista.
+
+### Cómo interpretar las actividades
+
+- Se distinguen el envío, la calificación, la disponibilidad y la declaración del estudiante. Moodle puede calificar una tarea sin registrar un envío. Algunas tareas no requieren entrega en línea.
+- En cuestionarios se conserva la última nota confirmada y se advierte cuando falta confirmar la finalización de un intento posterior.
+- Las encuestas reconocen la confirmación expresa de respuesta. Una vista ambigua o no disponible no basta para deducir participación ni para contar una recuperación.
+- Los foros conservan el seguimiento manual. Choice académico sigue desactivado. En **Actividades adicionales del curso** solo se permite comprobar cada consulta de Choice por separado.
+
+### Presentación y accesibilidad
+
+- El enfoque por parciales cambia el orden de la lista y mantiene visibles las actividades urgentes. **Mostrar todas** amplía temporalmente la lista sin cambiar el límite guardado.
+- Las categorías admiten navegación con teclado. Si una lista queda vacía, el panel orienta sobre los filtros que podrían recuperar resultados.
+- La **Guía rápida** ofrece cinco pasos y guarda el progreso por cuenta. El paso 4 explica las opciones de comprobación. **Comprobar todo** revisa seis meses del calendario, incluidos los tres anteriores, el actual y los dos siguientes. Solo comprueba las tareas, los cuestionarios y las encuestas que cumplen los requisitos de revisión. Puede tardar más que **Actualizar**. Para revisar una fila del calendario, usa **Comprobar esta actividad** (⟳) cuando esté disponible. Los foros se siguen manualmente. Se mejoraron la tabulación, el retorno del foco con zoom y el anuncio de cada paso con NVDA en la configuración comprobada.
+- **Créditos** identifica el proyecto original y el trabajo de Revamp sin enlaces a perfiles personales.
+
+La comprobación con NVDA se hizo mediante su visor de voz en español. El zoom al 200 % se comprobó por separado. Quedan sin comprobar la escucha humana, el uso simultáneo de NVDA con ese zoom, la lectura del diálogo actualizado de Créditos y el comportamiento con otros lectores.
+
+### Actualización y privacidad
+
+El historial, la caché y las preferencias locales de cada cuenta mantienen su formato. Las consultas pueden reutilizar datos guardados. Una entrega o nota nueva puede tardar en aparecer. Revisa la fecha de comprobación y, en caso de duda, consulta Moodle, que mantiene el registro oficial.
+
+La extensión consulta páginas de actividades con tu sesión. Según la configuración de Moodle, esas consultas podrían registrar visitas o contar para una condición de finalización basada en ver la actividad. Este efecto no se ha confirmado en Moodle UG. La extensión no envía tareas ni respuestas, no inicia intentos de cuestionario ni publica en foros.
+
+### Precauciones al cambiar de versión
+
+**Antes de cambiar de versión**, espera a que termine la sincronización, cierra las pestañas del panel para detener las escrituras y conserva una copia verificada de los datos locales. Copiar solo los archivos de la extensión deja fuera el historial que guarda Chrome. Si necesitas probar una versión anterior, usa únicamente un duplicado de los datos.
+
+Al volver a guardar datos, las versiones anteriores pueden borrar información aunque al principio parezca que todo sigue en su sitio.
+
+- **2.5.0 y 2.5.1** pueden borrar la fecha de calificación (`gradeAt`) y el aviso de intento posterior sin confirmar (`quizUnfinished`).
+- **P3-B1** puede borrar `quizUnfinished` y las entradas `choice:*` de `discoveredEvidence`, donde se guardan datos de actividades adicionales.
+- **P3-B2** puede borrar `quizUnfinished`.
+
+**Volver a 2.6.0 no reconstruye lo perdido.** Si sospechas una pérdida, detén las escrituras y guarda por separado el estado actual con los cambios posteriores. Mantén intacta la copia previa. Comprueba su integridad antes de recuperar nada.
+
+Para recuperar los datos, usa un destino vacío del mismo origen de Moodle y de la misma cuenta. Antes de reanudar el uso, compara los datos recuperados con la copia verificada, clave por clave y valor por valor. La recuperación se ensayó con datos ficticios. Revamp no incluye un restaurador automático. Si falta una copia válida o no puedes comprobarla, conserva lo que tengas y pide ayuda antes de sustituir datos.
+
+## 2.5.1
 
 - Organiza Personalizar en tres filas y reúne los controles técnicos en el Modo desarrollador. Añade un ajuste de tamaño de letra.
 
@@ -12,7 +58,7 @@ Este historial resume las versiones de Revamp, derivado de [Panel de Tareas UG](
 - Distingue una vista completa de tarea que no muestra la opción de editar y respeta la ubicación del estado al mostrar las fechas de comprobación. Las fechas se pueden consultar en Diagnóstico con el estado oculto.
 - Reserva «Consultar error» para fallos activos que agotaron su recuperación o requieren intervención. Las incidencias pendientes y el informe sanitizado siguen accesibles desde Personalizar.
 
-## 2.5.0 — The Daniel Update
+## 2.5.0
 
 - Las encuestas y los cuestionarios con cierre confirmado y participación desconocida aparecen en Pendientes y Sin verificar. La lista combinada muestra una sola fila por actividad.
 - Integra las declaraciones manuales unificadas de la candidata 2.4.1 y conserva el historial, las calificaciones y la prioridad de la evidencia de Moodle.
@@ -23,7 +69,7 @@ Este historial resume las versiones de Revamp, derivado de [Panel de Tareas UG](
 - Unifica las declaraciones manuales de tareas, cuestionarios, encuestas y foros. Conserva las marcas anteriores y da prioridad a la finalización y evaluación verificadas.
 - Reconoce cuestionarios cerrados de Moodle UG cuya vista principal solo ofrece volver al curso. Si Moodle no muestra un historial de intentos, quedan en **Sin verificar** con la etiqueta «Cuestionario cerrado · Participación sin confirmar». Se conservan las finalizaciones verificadas y las marcas manuales.
 
-## 2.4.0 — The Daniel Update
+## 2.4.0
 
 - Añade un filtro visual por vencimiento con dos calendarios y cuatro rangos relativos, combinable con las categorías, tipos y cursos.
 
@@ -55,15 +101,15 @@ Este historial resume las versiones de Revamp, derivado de [Panel de Tareas UG](
 
 ## 2.1.0 — Recuperación automática de errores transitorios en todas las sincronizaciones aplicables
 
-- La primera carga, las sincronizaciones habituales y Actualizar reutilizan la segunda ronda selectiva de Reverificar todo.
+- La primera carga, las sincronizaciones habituales y Actualizar reutilizan la segunda ronda selectiva de la comprobación completa.
 - La recuperación periódica se limita a dos actividades y 25 segundos. Cede ante una acción manual y deja de despachar reintentos cuando se oculta la pestaña.
-- El resumen distingue los fallos iniciales, reintentos, recuperaciones y fallos persistentes. La reverificación individual sigue realizando una sola consulta.
+- El resumen distingue los fallos iniciales, reintentos, recuperaciones y fallos persistentes. La comprobación individual sigue realizando una sola consulta.
 
 ## 2.0.9.1
 
 - Automático toma los colores de Moodle y Dark Reader para el panel, sus controles, Personalizar y Créditos. Los cambios visuales se aplican sin reconstruir las filas.
 - El paquete de distribución incorpora una ilustración original en Créditos y conserva el comportamiento del diálogo.
-- Créditos reconoce a Daniel Abel, Jonathan Peñafiel y Kleber Arteaga e incluye enlaces a sus perfiles de GitHub.
+- En esta versión, Créditos identificaba a los autores del proyecto original y de Revamp e incluía enlaces a sus perfiles de GitHub.
 - Cancelar verificación se muestra en la barra de estado. La cabecera conserva su posición al iniciar, cancelar o terminar la revisión.
 
 ## 2.0.9
@@ -84,7 +130,7 @@ Este historial resume las versiones de Revamp, derivado de [Panel de Tareas UG](
 
 ## 2.0.5
 
-- Reverificar todo pasó a recuperar fallos transitorios elegibles mediante una segunda pasada acotada, incluidos los timeouts.
+- La comprobación completa pasó a recuperar fallos transitorios elegibles mediante una segunda pasada acotada, incluidos los timeouts.
 
 ## 2.0.4
 

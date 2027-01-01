@@ -56,7 +56,7 @@ async page=>{
       throw Error('Operación fuera de la lectura de calendario');
     const [query]=calls;
     const items=integrated?events.filter(event=>[1,2,4,5,18].includes(event.instance)).map((event,index)=>({...event,id:100+index})):events;
-    return route.fulfill({json:[{data:{weeks:[{days:[{events:query.args.month===new Date().getMonth()+1?items:[]}]}]}}]});
+    return route.fulfill({json:[{data:buildMoodleMonth(query.args.year,query.args.month,query.args.month===new Date().getMonth()+1?items:[])}]});
   });
   await context.route(origin+'/mod/feedback/view.php?*',route=>{
     if(route.request().method()!=='GET'||!/^\?id=[1-9]\d*$/.test(route.request().url().split('view.php')[1]))
@@ -190,9 +190,9 @@ async page=>{
   },{window:schedule['1'],now,html:'<body id="page-mod-feedback-view" class="cmid-1">'+
     identity+'<main id="region-main">'+link(1)+'</main>'});
   submitted=true;
-  await page.waitForFunction(()=>JSON.parse(document.querySelector('#ugr-diagnostics').textContent).nextPeriodicRun!==null);
+  await page.waitForFunction(()=>JSON.parse(window.fixtureDiagnostic()).nextPeriodicRun!==null);
   await page.clock.fastForward(11*60000);
-  await page.waitForFunction(()=>JSON.parse(document.querySelector('#ugr-diagnostics').textContent).lastRun.mode==='periodic'&&
+  await page.waitForFunction(()=>JSON.parse(window.fixtureDiagnostic()).lastRun.mode==='periodic'&&
     document.querySelector('.ugr-note').textContent.startsWith('Actualización periódica finalizada'),null,{timeout:10000});
   await page.locator('[data-tab="entregadas"]').click();
   check(await row(1).getByText('Respondida según Moodle').isVisible()&&reads.filter(id=>id===1).length===3,

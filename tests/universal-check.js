@@ -12,10 +12,10 @@ async (page, baseline=false)=>{
   let faults={}, requests=0, calendar=0, passed=0, activityCount=46, pendingTimeout;
   const check=(ok,label)=>{if(!ok)throw Error(label);passed++;};
   const warning=page.locator('[data-minimal-warning]');
-  const diag=async()=>JSON.parse(await page.locator('#ugr-diagnostics').textContent());
+  const diag=async()=>JSON.parse(await page.evaluate(()=>window.fixtureDiagnostic()));
   const final=()=>page.waitForFunction(()=>{
     const node=document.querySelector('#ugr-diagnostics');
-    return node&&JSON.parse(node.textContent).lastRun.durationMs!==undefined&&
+    return node&&JSON.parse(window.fixtureDiagnostic()).lastRun.durationMs!==undefined&&
       (!document.querySelector('[data-refresh]').disabled||document.querySelector('.ugr-note').textContent.startsWith('Sincronización detenida'));
   },null,{timeout:85000});
   const reset=async(next,count=46)=>{
@@ -40,7 +40,7 @@ async (page, baseline=false)=>{
       return {id,name:'Actividad ficticia '+id,modulename:mod,eventtype:'due',timesort:dueBase+id,
         url:origin+'/mod/'+mod+'/view.php?id='+id,course:{id:1,fullname:'Curso ficticio'}};
     }):[];
-    return route.fulfill({json:[{data:{weeks:[{days:[{events}]}]}}]});
+    return route.fulfill({json:[{data:buildMoodleMonth(call.args.year,call.args.month,events)}]});
   });
   await context.route(origin+'/mod/assign/view.php?*',async route=>{
     const req=route.request(), id=Number(req.url().split('id=')[1]);
@@ -80,7 +80,7 @@ async (page, baseline=false)=>{
   const retryStarted=new Promise(resolve=>{pendingTimeout=resolve;});
   await page.reload();
   await retryStarted;
-  await page.waitForFunction(()=>JSON.parse(document.querySelector('#ugr-diagnostics').textContent).activeFailures[0]?.recovery==='recovering');
+  await page.waitForFunction(()=>JSON.parse(window.fixtureDiagnostic()).activeFailures[0]?.recovery==='recovering');
   const errorButton=page.locator('[data-show-diagnostic]');
   check(await warning.isHidden()&&await errorButton.isHidden()&&(await diag()).activeFailures[0].recovery==='recovering',
     'Primer fallo visible solo en diagnóstico durante la recuperación');
@@ -106,7 +106,7 @@ async (page, baseline=false)=>{
   check((await warning.textContent())==='3 actividades siguen sin comprobarse.','La advertencia persiste tras recargar con backoff');
   faults={};
   await page.evaluate(()=>{window.confirm=()=>true;});
-  await page.getByRole('button',{name:'Reverificar todo',exact:true}).click();await final();
+  await page.getByRole('button',{name:'Comprobar todo',exact:true}).click();await final();
   check(await warning.isHidden()&&(await diag()).activeFailures.length===0,'Una verificación posterior exitosa retira la advertencia');
   const limited=await reset(Object.fromEntries(Array.from({length:8},(_,i)=>[i+1,[503]])),8);
   check(limited.run.retriesAttempted===6&&limited.run.recoveryDeferred===2&&limited.run.persistentErrors===0&&await warning.isHidden(),'El límite de seis no convierte los aplazados en persistentes');
@@ -134,7 +134,7 @@ async (page, baseline=false)=>{
     (await diag()).activeFailures.some(f=>f.code==='TIMEOUT'&&f.recovery==='deferred'&&!f.recoveryFailed),
     'Recargar con un TIMEOUT aplazado hace solo la consulta de sesión y conserva el fallo pendiente');
   const another=await context.newPage();await another.goto(origin);
-  await another.waitForFunction(()=>JSON.parse(document.querySelector('#ugr-diagnostics')?.textContent||'{}').lastRun?.durationMs!==undefined);
+  await another.waitForFunction(()=>JSON.parse(window.fixtureDiagnostic()||'{}').lastRun?.durationMs!==undefined);
   check(await another.locator('[data-show-diagnostic]').isHidden(),'Otra pestaña conserva el mismo fallo aplazado sin aviso');
   await another.close();
   await page.locator('[data-personalize]').click();
@@ -184,17 +184,18 @@ async (page, baseline=false)=>{
   await page.locator('[data-personalize]').click();
   await openDeveloper();
     await page.locator('[data-auto-refresh-minutes]').selectOption('0');
-  await page.waitForFunction(()=>JSON.parse(document.querySelector('#ugr-diagnostics').textContent).autoRefreshIntervalMinutes===0);
+  await page.waitForFunction(()=>JSON.parse(window.fixtureDiagnostic()).autoRefreshIntervalMinutes===0);
   activityCount=4;faults[4]=['timeout'];
   await page.clock.fastForward(16*60000);
   const visibleTimeout=new Promise(resolve=>{pendingTimeout=resolve;});
   await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
   await visibleTimeout;
-  await page.clock.fastForward(15005);
+  // Let the one held GET expire while the other concurrent responses finish at their real pace.
   await final();
   const normal=(await diag()).lastRun;
   check(normal.mode==='normal'&&normal.trigger==='visible'&&normal.timeoutPhase.headers===1&&normal.recoveredAfterRetry===1&&calls.get(4)===2,
-    'Sincronización al volver a la pestaña recupera un timeout');
+    'Sincronización al volver a la pestaña recupera un timeout: '+JSON.stringify({mode:normal.mode,trigger:normal.trigger,
+      timeouts:normal.timeoutPhase,recovered:normal.recoveredAfterRetry,calls:calls.get(4)}));
 
   await page.evaluate(()=>localStorage.removeItem('fixture'));
   faults=Object.fromEntries(Array.from({length:8},(_,i)=>[i+1,[503,'timeout']]));

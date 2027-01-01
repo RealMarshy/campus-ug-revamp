@@ -3,7 +3,7 @@ async page=>{
   let passed=0;
   const check=(ok,msg)=>{if(!ok)throw new Error(msg);passed++;};
   const settled=()=>page.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled&&document.querySelector('.ugr-note').textContent.includes('Actualización finalizada'));
-  const diag=()=>page.locator('#ugr-diagnostics').textContent().then(JSON.parse);
+  const diag=()=>page.evaluate(()=>window.fixtureDiagnostic()).then(JSON.parse);
   const baseline=await page.evaluate(async()=>{
     await fetch('/mode?value=preservation');
     const prefix='ugr2:'+location.origin+':42:';
@@ -28,7 +28,7 @@ async page=>{
   });
   await page.reload();await settled();
   const first=await diag();
-  check(first.version==='2.5.1','Versión');
+  check(first.version==='2.6.0','Versión');
   check(first.lastRun.checked===4&&first.lastRun.activityErrors===1,'Solo tareas y cuestionario en ejecución');
   check(first.effective.unknown===1&&first.effective.manualPending===4,'Quiz desconocido separado de foros por confirmar, incluido el desmarcado');
   check(first.activeFailures.length===1&&first.activeFailures[0].module==='quiz','Solo fallo activo del quiz');
@@ -63,7 +63,7 @@ async page=>{
   check(warm.lastRun.activityErrors===0&&warm.lastRun.skipped===1&&warm.effective.unknown===1,'Backoff deja visible el fallo persistente');
   check(warm.activeFailures[0].recovery==='action_required'&&await page.locator('[data-show-diagnostic]').isVisible(),
     'El fallo estructural del quiz sigue visible sin convertir el historial de foros en un aviso');
-  await page.evaluate(()=>{window.confirm=()=>true;});await page.getByRole('button',{name:'Reverificar todo',exact:true}).click();await settled();
+  await page.evaluate(()=>{window.confirm=()=>true;});await page.getByRole('button',{name:'Comprobar todo',exact:true}).click();await settled();
   check((await diag()).activeFailures[0].attempts===2,'Actualizar reintenta el cuestionario sin confundirlo con los foros');
   const saved=await page.evaluate(()=>JSON.parse(localStorage.fixture));
   check(Object.entries(baseline).every(([k,v])=>JSON.stringify(saved[k])===JSON.stringify(v)),'Claves de 2.0.2 y de otra cuenta intactas');

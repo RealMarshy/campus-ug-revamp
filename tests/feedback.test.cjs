@@ -56,3 +56,109 @@ test('Feedback distingue disponibilidad, participación y marcas manuales',()=>{
   assert.equal(feedbackCategory('unknown',null,1001,true),'entregadas');
   assert.equal(feedbackCategory('completed',1000,1001,false),'pendientes');
 });
+
+// Solo se reutiliza el soporte sintético, antes de la primera prueba de S2.
+// La compuerta queda en OFF incluso si se lee la fuente sin proyectar.
+function feedbackFixture(){
+  const {readFileSync}=require('node:fs'),{join}=require('node:path');
+  const src=readFileSync(join(__dirname,'s2-concurrency.test.cjs'),'utf8');
+  const start=src.indexOf('  let contentSrc = releaseEnabled');
+  const off=src.indexOf('  assert.equal(releaseEnabled, false);\n  let contentSrc = RAW_CONTENT;');
+  const hook=src.indexOf('  if (mutateContent) contentSrc = mutateContent(contentSrc);');
+  const end=src.indexOf('function seedAccountStorage(');
+  const cut=start>=0?start:off;
+  assert.ok(cut>0&&cut<hook&&hook<end);
+  const support=src.slice(0,cut)+'  assert.equal(releaseEnabled,false);\n  let contentSrc=RAW_CONTENT;\n'+src.slice(hook,end);
+  assert.doesNotMatch(support,/^test\(|releaseEnabled\s*[:=]\s*true\b/m);
+  const factory=require('node:vm').compileFunction(support+
+    '\nconst parse=parseSyntheticHtml; parseSyntheticHtml=html=>decorate(parse(html),html);'+
+    '\nreturn {createClock,createSharedStorage,createLockManager,createTabContext,DEFAULT_ORIGIN};',['require','__dirname','decorate']);
+  return factory(require,__dirname,(doc,html)=>{
+    const notice=/<div class="alert alert-block">([^<]+)<\/div>/.exec(html);
+    if(!notice)return doc;
+    const main=doc.querySelector('#region-main'),query=main.querySelectorAll;
+    const box={style:{},parentElement:main,matches:s=>s==='.generalbox.boxaligncenter'};
+    const alert={style:{},parentElement:box,closest:()=>null,childNodes:[{textContent:notice[1]}]};
+    main.querySelectorAll=s=>s==='.alert.alert-block'?[alert]:query(s);
+    return doc;
+  });
+}
+
+test('H-FB-02 OFF distingue acceso recuperado de encuesta comprobada',async()=>{
+  const {createClock,createSharedStorage,createLockManager,createTabContext,DEFAULT_ORIGIN}=feedbackFixture();
+  const clock=createClock(),id='feedback:55',due=clock.wallMs/1000+86400;
+  const monthKey=C.calendarMonths(clock.wallMs).find(m=>!m.historical).key;
+  const sharedStorage=createSharedStorage({['ugr2:'+DEFAULT_ORIGIN+':42:presentation']:{schema:1,autoRefreshMinutes:0}});
+  const event={id:55,modulename:'feedback',eventtype:'close',name:'Encuesta',instance:55,timestart:due,timesort:due,
+    url:DEFAULT_ORIGIN+'/mod/feedback/view.php?id=55',course:{id:7,fullname:'Curso sintético'}};
+  let replies=['unknown'];
+  const tab=createTabContext({clock,sharedStorage,lockManager:createLockManager(),releaseEnabled:false,
+    onCalendar:({year,month})=>({events:year+'-'+month===monthKey?[event]:[]}),
+    onActivity:({currentUserId})=>{
+      const reply=replies.shift();
+      if(reply==='503')return {status:503};
+      const notice=reply==='done'?'<div class="generalbox boxaligncenter"><div class="alert alert-block">Usted ya ha entregado esta retroalimentación.</div></div>':'';
+      return {body:'<body id="page-mod-feedback-view" class="cmid-55 course-7"><script>{"userId":'+currentUserId+'}</script><main id="region-main">'+notice+'</main></body>'};
+    }});
+  const hooks=tab.hooks();
+  async function read(mode,...next){
+    const from=tab.httpLog.length;
+    if(mode!=='normal'){
+      clock.advance(720000);
+      replies=next.slice();
+      await hooks.load(mode,mode==='one'?id:undefined);
+    }
+    await tab.waitIdle();
+    assert.equal(replies.length,0);
+    if(next.length)assert.equal(tab.httpLog.slice(from).filter(r=>r.path.startsWith('/mod/')).length,next.length);
+    const {lastRun:r,activeFailures}=JSON.parse(hooks.ui('#ugr-diagnostics').textContent);
+    assert.equal(r.mode,mode);
+    const state=hooks.getState(),note=hooks.ui('.ugr-note').textContent;
+    return {r,auto:state.auto[id],active:activeFailures.length,note,warning:hooks.manualNotices()[0]};
+  }
+  function ambiguous({r,active,note,warning}){
+    assert.equal(r.observation.ambiguousViews,1);
+    assert.equal(r.observation.coverage.attemptedFailed,1);
+    assert.equal(r.observation.coverage.verifiedLive,0);
+    assert.equal(r.activityErrors,0);
+    assert.equal(active,0);
+    assert.equal(warning,'');
+    assert.equal(r.recovered.feedback,0);
+    assert.equal(r.recoveredAfterRetry,0);
+    assert.doesNotMatch(note,/Actividad verificada|comprobadas al volver a intentar/);
+    assert.match(note,/sin confirmar/i);
+  }
+  try{
+    hooks.ui('#ugr-diagnostic').open=true;
+    const first=await read('normal');
+    assert.equal(first.auto.feedbackState,'unknown');
+    assert.equal(first.auto.done,false);
+    const failed=await read('all','503','503');
+    assert.equal(failed.active,1);
+    assert.equal(failed.r.persistentErrors,1);
+    assert.ok(failed.warning);
+    const next=await read('one','unknown');
+    ambiguous(next);
+    ambiguous(first);
+    assert.equal(next.auto.t,first.auto.t);
+    ambiguous(await read('one','unknown'));
+    const retry=await read('all','503','unknown');
+    assert.equal(retry.r.retriesAttempted,1);
+    ambiguous(retry);
+    const done=await read('one','done');
+    assert.equal(done.auto.done,true);
+    assert.equal(done.r.observation.coverage.verifiedLive,1);
+    assert.equal(done.r.recovered.feedback,0);
+    const kept=await read('all','503','unknown');
+    ambiguous(kept);
+    assert.equal(kept.auto.done,true);
+    assert.equal(kept.auto.t,done.auto.t);
+    const recovered=await read('all','503','done');
+    assert.equal(recovered.r.recoveredAfterRetry,1);
+    assert.equal(recovered.r.recovered.feedback,1);
+    assert.equal(recovered.active,0);
+    const repeated=await read('one','done');
+    assert.equal(repeated.r.changed,0);
+    assert.equal(repeated.r.recovered.feedback,0);
+  }finally{tab.cleanup();}
+});

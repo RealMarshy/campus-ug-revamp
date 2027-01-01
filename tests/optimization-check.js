@@ -14,7 +14,7 @@ async page=>{
    const call=route.request().postDataJSON()[0];calendar.push(call.args.month);
    const event=(id,cmid,mod,kind,t)=>({id,modulename:mod,eventtype:kind,timesort:t,timestart:t,name:'Actividad '+cmid,url:origin+'/mod/'+mod+'/view.php?id='+cmid,course:{id:2,fullname:'Pruebas'}});
    const events=call.args.month===11?[event(1,1,'assign','due',close),event(2,2,'quiz','close',reopened?close+86400*3:close),event(3,2,'quiz','close',reopened?close+86400*3:close),event(4,4,'forum','due',close),...(reopened?[event(5,5,'assign','due',close+86400)]:[])]:[];
-   await route.fulfill({json:[{data:{weeks:[{days:[{events}]}]}}]});
+   await route.fulfill({json:[{data:buildMoodleMonth(call.args.year,call.args.month,events)}]});
  });
  await ctx.route(origin+'/mod/*/view.php?*', async route=>{
    const url=route.request().url(), id=url.split('id=')[1], quiz=url.includes('/quiz/');
@@ -27,11 +27,11 @@ async page=>{
  const settled=async(p=page)=>p.waitForFunction(()=>!document.querySelector('[data-refresh]')?.disabled&&
    document.querySelector('.ugr-note')?.textContent.includes('Actualización finalizada'),null,{timeout:10000})
    .catch(async()=>{throw Error('Sincronización del fixture de optimización: '+await p.locator('.ugr-note').first().textContent());});
- const report=async()=>JSON.parse(await page.locator('#ugr-diagnostics').textContent()).lastRun;
+ const report=async()=>JSON.parse(await page.evaluate(()=>window.fixtureDiagnostic())).lastRun;
  const normal=()=>page.getByRole('button',{name:'Actualizar',exact:true}).click();
  const full=async accept=>{
    await page.evaluate(value=>{window.confirm=()=>value;},accept);
-   await page.getByRole('button',{name:'Reverificar todo',exact:true}).click();
+   await page.getByRole('button',{name:'Comprobar todo',exact:true}).click();
    if(accept)await settled();
  };
  await page.goto(origin);await settled();
@@ -43,8 +43,8 @@ async page=>{
  await full(false);
  assert(reads.length===2&&calendar.length===9,'Cancelar reverificación no consulta');
  await setClock(start+86400001);await normal();await settled();
- assert(reads.length===3&&reads.at(-1)==='1','Vencimiento no archiva tarea y cierre omite quiz');
- assert((await report()).archived===1,'Archivo operativo omite quiz caducado');
+ assert(reads.length===4&&reads.slice(-2).sort().join()==='1,2','Tarea caducada y cuestionario cerrado reciente sin nota');
+ assert((await report()).refreshChecked===1,'Una lectura anticipada de nota sobre el archivo operativo');
  const before=await page.evaluate(()=>JSON.parse(localStorage.fixture));
  const beforeAuto=Object.values(before).find(v=>v.changes).changes.filter(c=>c.type==='auto').length;
  delivered=false;
@@ -53,8 +53,8 @@ async page=>{
  let release;
  delay=new Promise(resolve=>{release=resolve;});
  const previousCalendar=calendar.length, previousReads=reads.length;
- await row.getByRole('button',{name:'Reverificar esta actividad'}).click();
- await row.getByRole('button',{name:'Reverificar esta actividad'}).click();
+ await row.getByRole('button',{name:'Comprobar esta actividad'}).click();
+ await row.getByRole('button',{name:'Comprobar esta actividad'}).click();
  release();await settled();
  assert(calendar.length===previousCalendar&&reads.length===previousReads+1,'Individual comparte duplicado y no consulta calendario');
  assert(await page.getByRole('tab',{name:'Entregadas 1',exact:true}).count()===1,'Retiro válido cambia estado');
@@ -84,7 +84,10 @@ async page=>{
  await individual(other).click();
  release();await settled(page);await settled(other);
  assert(reads.length===beforeTwoTabs+1,'Dos pestañas comparten resultado con bloqueo y comprobación persistida');
- assert(JSON.parse(await other.locator('#ugr-diagnostics').textContent()).lastRun.shared,'Segunda pestaña informa reutilización');
+ const sharedRun=JSON.parse(await other.evaluate(()=>window.fixtureDiagnostic())).lastRun;
+ assert(sharedRun.shared,'Segunda pestaña informa reutilización');
+ assert(sharedRun.observation.sharedResult&&sharedRun.observation.coverage.cachedFresh===1&&
+   sharedRun.observation.transport.activity.sent===0,'La reutilización individual cubre solo la actividad solicitada');
  await other.close();
 
  const interrupted=await ctx.newPage();
