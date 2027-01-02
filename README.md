@@ -1,15 +1,23 @@
-# Campus UG Revamp 2.6.0 OFF
+# Campus UG Revamp 2.6.2 — Versión estable
 
 Extensión comunitaria e independiente para Chrome que reúne las actividades del Área personal de Moodle de la Universidad de Guayaquil. Utiliza Manifest V3 y el permiso de almacenamiento local. Este proyecto no es oficial ni está afiliado a la Universidad de Guayaquil o a Moodle.
 
 ## Instalar o actualizar
 
-En **Releases**, busca la versión **v2.6.0** y el adjunto **Campus-UG-Revamp-2.6.0-OFF.zip**. Los archivos automáticos **Source code** corresponden a las fuentes del repositorio. Comprueba el SHA-256 del ZIP de la extensión con `SHA256SUMS` antes de extraerlo. Si no encuentras el adjunto o la suma no coincide, detente.
+Descarga [**Campus-UG-Revamp-2.6.2.zip**](https://github.com/RealMarshy/campus-ug-revamp/releases/download/v2.6.2/Campus-UG-Revamp-2.6.2.zip). Es el único archivo que necesitas. Los archivos **Source code** que también aparecen en [la publicación de GitHub](https://github.com/RealMarshy/campus-ug-revamp/releases/tag/v2.6.2) contienen el código fuente y no sirven para instalar la extensión.
 
-- **Primera instalación.** Extrae el ZIP en una carpeta permanente. Abre `chrome://extensions`, activa **Modo de desarrollador**, elige **Cargar descomprimida** y selecciona la carpeta que contiene `manifest.json`. Mantén una sola copia activa.
-- **Actualización.** Lee primero [Cambio de versión y recuperación](NOTAS-PARA-ESTUDIANTES.md). Espera a que termine la sincronización, cierra las pestañas del panel y conserva una copia verificada de tus datos locales. Mantén la carpeta y el perfil de Chrome. Reemplaza los archivos, pulsa **Recargar** en la extensión y revisa tus preferencias y declaraciones al volver al Área personal.
+Si quieres verificar la descarga, compara la huella SHA-256 del ZIP con la que figura en [SHA256SUMS](https://github.com/RealMarshy/campus-ug-revamp/releases/download/v2.6.2/SHA256SUMS). Si no coinciden, detente antes de extraerlo.
 
-Cambiar la instalación, el perfil, el sitio o la cuenta puede afectar el acceso a tus datos. Guardar con una versión anterior puede borrar información que volver a 2.6.0 no reconstruye. No hay restaurador automático.
+**Primera instalación.** Extrae el ZIP en una carpeta permanente. Abre `chrome://extensions`, activa **Modo de desarrollador**, elige **Cargar descomprimida** y selecciona la carpeta que contiene `manifest.json`. Comprueba que la versión **2.6.2** esté activa y que haya una sola copia.
+
+**Si ya usas Revamp**, mantén el mismo perfil de Chrome y la carpeta original.
+
+1. Guarda tu trabajo, espera a que termine la sincronización y cierra las pestañas del panel.
+2. Sigue los [pasos para respaldar tus archivos y datos](NOTAS-PARA-ESTUDIANTES.md#si-ya-usas-la-extensión). Si no puedes verificar la copia, aplaza la actualización.
+3. Extrae el ZIP en una carpeta aparte. Copia su contenido en la carpeta original y reemplaza los archivos correspondientes. Deja `manifest.json` en la raíz de esa carpeta.
+4. En `chrome://extensions`, pulsa **Recargar** (⟳) en la ficha existente. Comprueba que siga activa en **2.6.2**, con el mismo identificador. Compara tus datos con el respaldo antes de volver al Área personal.
+
+Cambiar la instalación, el perfil, el sitio o la cuenta puede afectar el acceso a tus datos. Guardar con una versión anterior puede borrar información que volver a 2.6.2 no reconstruye. No hay restaurador automático.
 
 ## Elegir una comprobación
 
@@ -49,6 +57,8 @@ El resumen y el diagnóstico aparecen ocultos si la cuenta todavía no tiene una
 Si el panel indica que no pudo comprobar tu sesión, vuelve al Área personal y pulsa **Actualizar**. Si el aviso indica que la sesión está en espera, deja pasar 30 segundos desde la última comprobación manual antes de intentarlo de nuevo.
 
 En **Personalizar → Modo desarrollador** puedes configurar la actualización automática cada 10, 15 o 30 minutos, o desactivarla. Personalizar muestra directamente la apariencia, el tamaño del panel, el tamaño de letra y la vista de categorías. **Diagnóstico de verificaciones** muestra la versión, el alcance de la última ejecución y los motivos de los fallos.
+
+Si falla la actualización de un mes del calendario, abre **Diagnóstico de verificaciones** y busca ese mes. Compara la **última comprobación válida** con el **intento fallido** y revisa cuánto falta para volver a intentarlo. Las fechas guardadas pueden seguir visibles aunque la última consulta haya fallado.
 
 **Consultar error** aparece si un fallo sigue activo después de agotar su recuperación, si no hay recuperación automática aplicable o si necesitas intervenir, como cuando caduca la sesión. Las comprobaciones pendientes se pueden consultar en **Personalizar → Modo desarrollador → Ver diagnóstico**. Allí puedes copiar el informe técnico sanitizado.
 
