@@ -2,7 +2,7 @@
   'use strict';
   if (document.getElementById('ugr-panel')) return;
   const C = UGCore, CFG = C.CONFIG, MODS = C.mods, ORIGIN = location.origin;
-  const VERSION = chrome.runtime?.getManifest?.()?.version ?? '2.6.1';
+  const VERSION = chrome.runtime?.getManifest?.()?.version ?? '2.6.2';
   const session = C.identity(document);
   const prefix = `ugr2:${ORIGIN}:${session.userId}:`;
   const historyKey=prefix+'history', lockName='campus-ug-revamp:'+session.userId;
@@ -379,6 +379,8 @@
       let phase='headers', headersMs, http;
       let timedOut=false;const timeout=setTimeout(()=>{timedOut=true;controller.abort();},timeoutMs);
       const concurrency=controllers.size;
+      const timeoutError=()=>C.problem('TIMEOUT',{phase,elapsedMs:Math.round(performance.now()-requestStart),
+        headersMs:headersMs===undefined?undefined:Math.round(headersMs),http,timeoutMs,concurrency});
       try{
         if(wasCancelled())throw C.problem('CANCELLED');
         if(control?.dispatch && !control.dispatch())return null;
@@ -387,7 +389,7 @@
         control?.observe?.();
         headersMs=performance.now()-requestStart;
         // Una respuesta resuelta después del aborto no acredita la consulta.
-        if(timedOut&&response.ok)throw controller.signal.reason;
+        if(timedOut&&response.ok)throw timeoutError();
         if(response.type==='opaqueredirect' || response.redirected===true || (response.status>=300 && response.status<400))throw C.problem('REDIRECT');
         if(!response.ok){
           const receivedAt=response.status===429&&effPauseScope==='choice_academic'&&control?.pauseTime
@@ -418,7 +420,7 @@
         control?.observe?.();
         assertSession();
         if(wasCancelled())throw C.problem('CANCELLED');
-        if(timedOut)throw controller.signal.reason;
+        if(timedOut)throw timeoutError();
         if(net)net.success++;
         return withMeta
           ? Object.freeze({html:text,transport:Object.freeze({url:responseUrl,redirected:responseRedirected,origin:ORIGIN})})
@@ -426,8 +428,8 @@
       }catch(e){
         if(net)net.failed++;
         assertSession();
-        if(Object.hasOwn(C.ERROR_LABELS,e.code))throw e;
-        if(timedOut)throw C.problem('TIMEOUT',{phase,elapsedMs:Math.round(performance.now()-requestStart),headersMs,http,timeoutMs,concurrency});
+        if(Object.hasOwn(C.ERROR_LABELS,e?.code))throw e;
+        if(timedOut)throw timeoutError();
         if(controller.signal.aborted)throw C.problem('CANCELLED');
         if(e instanceof TypeError)throw C.problem('NETWORK');
         throw e;
@@ -1735,7 +1737,7 @@
     if(!Number.isFinite(verified)||verified<=0||verified>now||old.t!==verified)
       return {fresh:false,label:'sin sello válido',invalid:true};
     const fresh=now-verified<(m.historical?CFG.history:CFG.calendar);
-    return {fresh,label:fresh?'copia vigente':'copia vencida'};
+    return {fresh,verified,label:fresh?'copia vigente':'copia vencida'};
   }
   const failureStage=id=>id==='session'?'session':id.startsWith('calendar:')?'calendar':'activity';
   const actionable=phase=>phase==='exhausted'||phase==='action_required';
@@ -3052,7 +3054,8 @@
       }
       if(trigger==='startup')lastRun.observation.beforeLockMs={...startupRead};
       if(periodic)lastPeriodicResult={...lastRun,startedAt:periodicStartedAt,interrupted};
-      state.loading=false;render();
+      // load actualiza la vista una sola vez al liberar el turno y fijar el próximo vencimiento.
+      state.loading=false;
     }
   }
   function load(mode='normal',target,requestedAt=performance.timeOrigin+performance.now(),trigger=mode,queuedManual=false){
@@ -3285,24 +3288,34 @@
     return diff < 0 ? `venció hace ${t}` : `vence en ${t}`;
   }
 
-  const fmtDate = (ts,timeZone) =>
-    ts==null?'':new Date(ts * 1000).toLocaleString('es-EC', {
-      weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone,
-    });
+  // Compartir los dos formatos entre filas. La hora relativa se calcula en cada renderizado.
+  const dueFormat=timeZone=>new Intl.DateTimeFormat('es-EC',{
+    weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone
+  });
+  const localDue=dueFormat(),campusDue=dueFormat('America/Guayaquil');
+  const fmtDate=(ts,timeZone)=>{
+    if(ts==null)return '';
+    const ms=ts*1000;
+    if(!Number.isFinite(ms)||Math.abs(ms)>8.64e15)return '';
+    return (timeZone==='America/Guayaquil'?campusDue:localDue).format(ms);
+  };
   const verificationDay=new Intl.DateTimeFormat('es-EC',{day:'2-digit',month:'2-digit',year:'numeric'});
   const verificationTime=new Intl.DateTimeFormat('es-EC',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
   const verificationDate=time=>time>0?`Verificado el ${verificationDay.format(time)} a las ${verificationTime.format(time)}`:'';
   const joinStatus=(...parts)=>parts.filter(Boolean).join(' · ');
 
+  const retryMinutes=(id,f,now)=>Math.max(0,Math.ceil(
+    (Math.max(retiredModules.has(id)?C.retiredRetryAt(f):f.retryAt,serverDeadline(f))-now)/60000));
+  const attemptDate=(label,t,now)=>t>0&&t<=now?label+' el '+verificationDay.format(t)+' a las '+verificationTime.format(t):'';
   function retryLabel(it,recovery){
     const id=key(it), f=failures[id];
     if(!f||it.mod==='forum')return '';
     if(recovery==='checking'||recovery==='recovering')return 'Comprobación en curso';
     if(recovery==='queued')return 'En cola para volver a comprobar';
-    const until=retiredModules.has(id)?C.retiredRetryAt(f):f.retryAt;
-    const waiting=Date.now()<until||serverWaiting(f);
+    const now=Date.now(),remaining=retryMinutes(id,f,now);
     return joinStatus(recovery==='exhausted'?'Recuperación agotada':'',
-      waiting?'Espera activa para la revisión ordinaria':'Espera cumplida',
+      preferences.position!=='hidden'&&attemptDate('Último intento fallido',f.t,now),
+      remaining?'Espera activa para la revisión ordinaria (aprox. '+remaining+' min)':'Espera cumplida',
       'Usa «Comprobar esta actividad» (⟳) en esta fila',
       preferences.position==='hidden'&&staleDelivered(it)&&verifiedAt(it)?'Para ver la fecha, elige Personalizar → Modo desarrollador → Mostrar estado':'');
   }
@@ -4111,16 +4124,19 @@
       const f=failures[id], m=windowMonths.find(month=>'calendar:'+month.key===id);
       if(!m){outside++;continue;}
       const name=monthName.format(Date.UTC(m.year,m.month-1,1));
-      const copy=calendarCopy(m,now).label;
-      const wait=now<f.retryAt||serverWaiting(f,now);
-      details.push(joinStatus(name,copy,recovery[id]==='checking'?'consulta en curso':wait?'espera activa':'espera cumplida'));
+      const copy=calendarCopy(m,now),remaining=retryMinutes(id,f,now);
+      details.push(joinStatus(name,copy.label,attemptDate('última comprobación válida',copy.verified,now),
+        attemptDate('último intento fallido',f.t,now),recovery[id]==='checking'?'consulta en curso':
+        remaining?'espera activa (aprox. '+remaining+' min)':'espera cumplida'));
       if(actionable(recovery[id]))names.push(name);
       else if(recovery[id]==='deferred')deferred.push(name);
     }
     return {
       notice:names.length?'Calendario pendiente de confirmar para '+names.join(', ')+'. Consulta el diagnóstico para ver el estado de las copias.':'',
       deferred:deferred.length?'Calendario por confirmar · '+deferred.join(', '):'',
-      detail:clockNote+(details.length?' Calendario pendiente de confirmar. '+details.join('. ')+'. Usar una copia guardada no confirma una actualización.':'')+
+      detail:clockNote+(details.length?' Calendario pendiente de confirmar. '+details.join('. ')+'. '+
+        (lastRun.calendarRequested===0?'No se consultaron meses en este ciclo. ':'')+
+        'Usar una copia guardada no confirma una actualización.':'')+
         (outside?' Fallos de calendario fuera de la ventana actual · '+outside+'.':'')
     };
   }
@@ -5055,6 +5071,8 @@
       (activeTab||ui('[data-quick-filter="categories"]')).focus();
     panel.dataset.metrics=JSON.stringify(metrics);
     const records=[], historicalForumFailures=[], activityAlerts=new Set();
+    const diagnosticNow=Date.now();
+    const ageMinutes=t=>Math.floor((diagnosticNow-t)/60000);
     let sessionFailure;
     for(const [k,f] of Object.entries(failures)){
       const record={stage:failureStage(k),module:k.split(':')[0],code:f.code,attempts:f.attempts,details:f.details};
@@ -5063,10 +5081,17 @@
           sessionFailure??=record;
         else if(record.stage==='activity')activityAlerts.add(k);
       }
-      if(record.module==='forum')historicalForumFailures.push(record);
-      else records.push({...record,recovery:recovery[k],...(record.stage==='activity'?{recoveryFailed:f.recoveryFailed===true}:{}),
-...(state.store.manual[k]!==undefined?{manualOverride:true}:{}),retryInMinutes:Math.max(0,Math.ceil(
-          (Math.max(retiredModules.has(k)?C.retiredRetryAt(f):f.retryAt,serverDeadline(f))-Date.now())/60000))});
+      if(record.module==='forum'){historicalForumFailures.push(record);continue;}
+      // Las fechas, los nombres de mes y las claves se quedan en la interfaz local.
+      if(f.t>0&&f.t<=diagnosticNow)record.failedAgeMinutes=ageMinutes(f.t);
+      if(record.stage==='calendar'){
+        const m=months(diagnosticNow).find(m=>'calendar:'+m.key===k);
+        const copy=m&&calendarCopy(m,diagnosticNow);
+        record.calendarCopy=!m?'outside':copy.invalid?'unconfirmed':!copy.verified?'missing':copy.fresh?'fresh':'expired';
+        if(copy?.verified)record.lastValidAgeMinutes=ageMinutes(copy.verified);
+      }
+      records.push({...record,recovery:recovery[k],...(record.stage==='activity'?{recoveryFailed:f.recoveryFailed===true}:{}),
+        ...(state.store.manual[k]!==undefined?{manualOverride:true}:{}),retryInMinutes:retryMinutes(k,f,diagnosticNow)});
     }
     // completed.gradedWithoutSubmission stays at 0 temporarily for diagnostic compatibility (deprecated in P1e-B).
     const effective={manualPending:0,unknown:0,persistentActivityFailures:0,gradedWithoutSubmission:0,completed:{automatic:0,manual:0,historical:0,historicalUnknown:0,staleAutomatic:0,gradedWithoutSubmission:0}};

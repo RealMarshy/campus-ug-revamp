@@ -2,6 +2,26 @@
 
 Campus UG Revamp se basa en Panel de Tareas UG. La atribución completa figura en el README de la extensión.
 
+## 2.6.2 · Versión estable
+
+- **Calendario.** El diagnóstico distingue la última comprobación válida de cada mes, el intento fallido y la espera aproximada. Indica si la copia está vigente, vencida, ausente o sin una fecha de comprobación válida. También avisa cuando el ciclo termina sin consultar meses.
+- **Respuestas tardías.** Si una respuesta se descarta por tardar demasiado, se conserva la fase en que venció el plazo y, si se recibieron las cabeceras, cuánto tardaron en llegar. El diagnóstico mantiene esa información aunque el navegador no indique un motivo de cancelación.
+- **Lista de actividades.** Las filas reutilizan los formatos de fecha. El panel evita dibujar la lista dos veces al terminar una actualización. En las comparaciones locales con Node y una página simulada (DOM) se mantuvieron los resultados, las consultas y las escrituras. Esas mediciones no representan la red, los tiempos de Moodle ni el pintado de Chrome.
+
+Que haya fechas guardadas o que no aparezcan errores nuevos no demuestra que un mes se haya recuperado. Cada mes necesita su propia confirmación. Al terminar una espera, el panel puede volver a intentarlo cuando corresponda. La causa de las incidencias de calendario observadas en diciembre sigue sin determinarse. Los cambios pueden tardar en aparecer. Sigue pendiente comprobar esta versión en Moodle UG, incluida una quinta observación durante el uso habitual.
+
+Se mantienen los turnos de **Actualizar**, los foros manuales, las declaraciones del estudiante y la comprobación individual limitada de actividades adicionales. El seguimiento académico de Choice continúa desactivado. Se conservan los permisos, los sitios admitidos y los formatos del historial y de la caché.
+
+### Privacidad y recuperación
+
+Revamp consulta páginas de actividades con tu sesión. Según la configuración de Moodle, esas consultas podrían registrar visitas o contar para una condición de finalización basada en ver la actividad. Este efecto sigue sin confirmarse en Moodle UG. La extensión no envía tareas ni respuestas, no inicia cuestionarios ni publica en foros. Los datos se guardan en el perfil de Chrome, separados por sitio y cuenta. Antes de compartir un diagnóstico, revisa el contenido y oculta nombres, identificadores, notas, enlaces privados y cualquier otro dato personal.
+
+Antes de actualizar, guarda tus formularios, deja que concluyan las operaciones y pausa las escrituras. Conserva copias privadas de los archivos y de los datos de la extensión. Comprueba que puedes leerlas y que coinciden todas las claves y sus valores. Si no puedes verificarlas, aplaza el cambio. Mantén la misma carpeta, perfil e identificador. El ZIP del programa no contiene tus datos.
+
+Al volver a guardar datos, las versiones 2.5.0 y 2.5.1 pueden borrar la fecha de calificación (`gradeAt`) y el indicador de intento sin confirmar (`quizUnfinished`). Algunas versiones de prueba anteriores también pueden eliminar `quizUnfinished` y, según la versión, las entradas `choice:*` de `discoveredEvidence`. Volver a 2.6.2 no reconstruye lo perdido.
+
+Si necesitas recuperar datos, detén las escrituras y guarda por separado los cambios posteriores. Conserva intacto el respaldo verificado. Recupera la copia en un destino vacío del mismo sitio de Moodle y de la misma cuenta. Comprueba cada clave y su valor antes de volver a usar el panel. No hay restaurador automático.
+
 ## 2.6.1 · Edición OFF
 
 - El calendario comprueba la antigüedad de cada mes al usarlo y al mostrar su estado. Una fecha de comprobación futura deja de justificar la reutilización como vigente. El panel conserva las fechas conocidas.

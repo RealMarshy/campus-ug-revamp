@@ -29,9 +29,14 @@ const program=new vm.Script([
   cut("    const openDiagnostic=e.target.closest('[data-open-diagnostic]", "    if(e.target.closest('[data-reset-title]'))"),
   cut("    const control=e.target.closest('[data-reverify]');","    const toggle=e.target.closest('[data-toggle]')"),
   '}',
-  'globalThis.api={readCache,render,runPeriodic,schedulePeriodic,anchor:v=>{periodicAnchor=v;},changeManual,assertSession,load,click,pending:()=>running,',
+
+  'if(globalThis.watchVisibility){',
+  cut("  document.addEventListener('visibilitychange',()=>{","\n  (async()=>{\n    render();"),
+  'globalThis.ready='+cut("  (async()=>{\n    render();\n    if(!session.userId){","\n})();"),
+  '}',
+  'globalThis.api={readCache,render,runPeriodic,schedulePeriodic,anchor:v=>{periodicAnchor=v;},changeManual,assertSession,load,click,stop,request,pending:()=>running,',
   'view(p,tab){preferences=C.presentation({schema:1,autoRefreshMinutes:0,position:"top",...p});state.tab=tab;render();},',
-  'snapshot:()=>({lastRun,nextPeriodicRun,failures,stamps,diagnosticData,incidents,store:state.store,stopped,error:state.error,preferences,calendarTimes,off:!isAcademicChoiceEnabled()})};',
+  'snapshot:()=>({metrics,lastRun,lastPeriodicRun,nextPeriodicRun,failures,stamps,diagnosticData,incidents,store:state.store,stopped,error:state.error,preferences,calendarTimes,off:!isAcademicChoiceEnabled()})};',
   '})();'
 ].join('\n'),{filename:'panel-off.js'});
 
@@ -110,14 +115,16 @@ function panelDOM(document){
   }};
   return {elements,ui,list};
 }
-function tab(db,{user=42,at=start,events=[],timeout=()=>false,afterPlanMs=0,failWrite=false,reply,monotonic}={}){
+function tab(db,{user=42,at=start,events=[],timeout=()=>false,afterPlanMs=0,failWrite=false,reply,monotonic,clock,lockPool,controller=AbortController}={}){
   let now=at,identity=user,nextRead,copy,alarm;
   const log={requests:[],storage:[],timers:[],violations:[]},seen=new Map();
-  const document=page(()=>identity), {elements,ui,list}=panelDOM(document);
+  const doc=page(()=>identity),document=clock?Object.assign(new EventTarget(),doc):doc;
+  const {elements,ui,list}=panelDOM(document);
   const guard=(ok,why)=>{if(!ok){log.violations.push(why);throw Error(why);}};
   const local={
     async getKeys(){log.storage.push('keys');return Object.keys(db);},
     async get(keys){
+      if(clock&&typeof keys==='string')keys=[keys];
       guard(keys.every(k=>k.startsWith(account(user))),'lectura ajena');
       log.storage.push('get');
       const data=clone(Object.fromEntries(keys.filter(k=>Object.hasOwn(db,k)).map(k=>[k,db[k]])));
@@ -127,12 +134,13 @@ function tab(db,{user=42,at=start,events=[],timeout=()=>false,afterPlanMs=0,fail
     async set(data){
       guard(Object.keys(data).every(k=>k===account(user)+'history'||k===account(user)+'verification'),'escritura ajena');
       if(failWrite)throw Error('almacenamiento no disponible');
+      if(clock&&Object.hasOwn(data,V))clock.writes.push(data[V].lastPeriodicRun??null);
       log.storage.push('set');Object.assign(db,clone(data));
     }
   };
-  const locks={query:async()=>({held:[]}),async request(name,options,fn){
+  const locks={query:async()=>lockPool?lockPool.query():({held:[]}),async request(name,options,fn){
     guard([account(user),'campus-ug-revamp:'+user,'campus-ug-revamp:'+user+':manual'].includes(name),'lock ajeno');
-    return (fn||options)({name});
+    return lockPool?lockPool.request(name,options,fn):(fn||options)({name});
   }};
   class Clock extends Date{constructor(...a){super(...(a.length?a:[now]));}static now(){return now;}}
   class DOMParser{parseFromString(body){
@@ -141,7 +149,7 @@ function tab(db,{user=42,at=start,events=[],timeout=()=>false,afterPlanMs=0,fail
   }}
   const env=vm.createContext({elements,document,DOMParser,Date:Clock,location:{origin},chrome:{storage:{local}},
     navigator:{onLine:true,locks,clipboard:{async writeText(data){copy=data;}}},
-    performance:{timeOrigin:at,now:()=>monotonic?monotonic():now-at,getEntriesByType:()=>[]},AbortController,URL,URLSearchParams,TextEncoder,structuredClone,
+    performance:{timeOrigin:at,now:()=>monotonic?monotonic():now-at,getEntriesByType:()=>[]},AbortController:controller,URL,URLSearchParams,TextEncoder,structuredClone,
     sessionStorage:{getItem:()=>null},clearInterval(){},clearTimeout(){},setTimeout(fn,ms){log.timers.push(ms);alarm=fn;return log.timers.length;},
     async fetch(url,opts){
       guard(C.allowsRequest(url,opts,origin)&&opts.credentials==='same-origin'&&opts.redirect==='manual','ruta');
@@ -168,6 +176,7 @@ function tab(db,{user=42,at=start,events=[],timeout=()=>false,afterPlanMs=0,fail
       return {status:200,ok:true,redirected:false,headers:{get:()=>null},async text(){return body;}};
     }
   },{codeGeneration:{strings:false,wasm:false}});
+  if(clock)clock.install(env,document);
   vm.runInContext(core,env,{timeout:2000});
   if(afterPlanMs){
     // Solo avanza el reloj simulado una vez tomada la decisión real.
@@ -183,7 +192,7 @@ function tab(db,{user=42,at=start,events=[],timeout=()=>false,afterPlanMs=0,fail
     const d=clone(a.snapshot());
     assert(d.off);assert(!d.error||d.stopped,d.error);return d;
   };
-  return {log,document,ui,data,view,list,api:a,row:id=>list.find(r=>r.dataset.id===id),now:t=>{now=t;},
+  return {log,document,ui,data,view,list,api:a,ready:env.ready,row:id=>list.find(r=>r.dataset.id===id),now:t=>{now=t;},
     switchUser(){identity=43;assert.throws(a.assertSession);},
     replaceIdentity(){identity=43;},
     async init(){await a.readCache();view();},
@@ -1010,3 +1019,381 @@ test('261 claves heredadas y señales de visita no sustituyen la identidad de la
   assert.deepEqual(C.liveVisits([...signals,{id:activity,t:start}],ids,start),[{id:activity,t:start}]);
 });
 
+
+// El reloj monotónico gobierna la cola. Solo cambia la fecha de la pestaña simulada.
+function visibilityClock(blockReturn){
+  let elapsed=0,id=0;
+  const queue=new Map(),seen=[],writes=[];
+  const add=repeat=>(fn,ms)=>{
+    queue.set(++id,{fn,ms,repeat,at:elapsed+ms});
+    return id;
+  };
+  const cancel=key=>queue.delete(key);
+  return {
+    seen,writes,now:()=>elapsed,
+    install(env,doc){
+      Object.assign(env,{watchVisibility:true,setTimeout:add(false),setInterval:add(true),clearTimeout:cancel,clearInterval:cancel});
+      Object.defineProperty(doc,'visibilityState',{get:()=>doc.hidden?'hidden':'visible'});
+      doc.addEventListener('visibilitychange',e=>{
+        seen.push(e.target.visibilityState);
+        if(blockReturn&&!doc.hidden)e.stopImmediatePropagation();
+      });
+    },
+    remaining:()=>[...queue.values()].filter(x=>!x.repeat).map(x=>x.at-elapsed).sort((a,b)=>a-b),
+    async advance(ms,tab,base){
+      const until=elapsed+ms,fired=[];
+      for(;;){
+        const due=[...queue].filter(([,x])=>x.at<=until).sort((a,b)=>a[1].at-b[1].at)[0];
+        if(!due)break;
+        const [key,x]=due;
+        elapsed=x.at;tab.now(base+elapsed);
+        if(x.repeat)x.at+=x.ms;
+        else{queue.delete(key);fired.push(x.ms);}
+        x.fn();await tab.api.pending();
+      }
+      elapsed=until;tab.now(base+elapsed);
+      return fired;
+    }
+  };
+}
+
+test('261 visibilitychange real del documento simulado tras un día de retroceso',async ctx=>{
+  const interval=600000,prior=start-60000,events=[event(90,'forum')];
+  async function journey(blockReturn){
+    const clock=visibilityClock(blockReturn),decision=manual(90);
+    decision.value.t=start-2*day;
+    const db=fixture({events,changes:[decision]});
+    db[V].lastPeriodicRun=prior;
+    db[account(42)+'presentation']={schema:1,autoRefreshMinutes:10};
+    const otherAccount=clone(db[account(43)+'history']);
+    const t=tab(db,{clock,events,monotonic:clock.now});
+    const visible=async show=>{
+      t.document.hidden=!show;
+      t.document.dispatchEvent(new Event('visibilitychange'));
+      await t.api.pending();
+      assert.equal(t.document.visibilityState,show?'visible':'hidden');
+    };
+    const check=(mode,trigger,months)=>{
+      const {lastRun:r,store}=t.data();
+      assert.equal(r.trigger,trigger,'disparo observado');
+      assert.equal(r.mode,mode);assert.equal(r.manual,false);
+      assert.equal(r.observation.session,'validated');
+      assert.deepEqual([r.calendarRequested,r.checked,r.calendarErrors,r.activityErrors],[months.length,0,0,0]);
+      const traffic=t.log.requests.splice(0);
+      assert.equal(traffic.shift(),'session');assert.deepEqual(traffic.sort(),[...months].sort());
+      assert.equal(store.manual['forum:90'],'yes');
+      assert.deepEqual(db[H].changes.filter(c=>c.type==='manual'),[decision]);
+      assert.deepEqual(db[account(43)+'history'],otherAccount);
+    };
+    await t.ready;
+    const all=['2026-9','2026-10','2026-11','2026-12','2027-1','2027-2'];
+    check('normal','startup',[]);
+    assert.equal(t.document.visibilityState,'visible');
+    assert.equal(t.data().lastPeriodicRun,prior);
+    assert.equal(t.data().nextPeriodicRun,start+interval);
+    assert.deepEqual(clock.remaining(),[interval]);
+    const before=clone(db);
+    await visible(false);
+    assert.equal(t.data().nextPeriodicRun,null);
+    assert(!clock.remaining().includes(interval));
+    await clock.advance(1000,t,start);
+    const base=start-day;
+    t.now(base+clock.now());
+    const hidden=await clock.advance(interval,t,base);
+    assert.deepEqual(clock.remaining(),[]);
+    assert(!hidden.includes(interval));assert.deepEqual(t.log.requests,[]);
+    assert.deepEqual(db,before);assert.equal(t.data().lastPeriodicRun,prior);
+    const back=base+clock.now();
+    assert(all.every(m=>db[V].calendar[m]>back));
+    await visible(true);
+    assert.deepEqual(clock.seen,['hidden','visible']);
+    check('normal','visible',all);
+    assert.equal(t.data().lastPeriodicRun,0);
+    assert.equal(db[V].lastPeriodicRun,undefined);
+    assert.deepEqual(clock.writes,[null]);
+    assert(all.every(m=>db[V].calendar[m]===back));
+    assert.equal(t.data().nextPeriodicRun,back+interval);
+    // Tras consultar seis meses, schedule deja también un repintado a 100 ms.
+    assert.deepEqual(clock.remaining(),[100,interval]);
+    ctx.diagnostic('Regreso '+back+' · validación 1 · meses 6 · actividades 0 · sin marca periódica · plazos (repintado, periódico) '+clock.remaining());
+    for(let n=1;n<=2;n++){
+      const due=back+n*interval;
+      const early=await clock.advance(interval-1,t,base);
+      assert(early.every(ms=>ms===100));assert.deepEqual(t.log.requests,[]);
+      assert.equal(clock.writes.length,n);assert.deepEqual(clock.remaining(),[1]);
+      assert.deepEqual(await clock.advance(1,t,base),[interval]);
+      check('periodic','timer',all.slice(3));
+      assert.equal(t.data().lastPeriodicRun,due);assert.equal(db[V].lastPeriodicRun,due);
+      assert.equal(clock.writes.length,n+1);assert.equal(clock.writes.at(-1),due);
+      assert.equal(t.data().nextPeriodicRun,due+interval);
+      // La interfaz también puede tener un repintado a 100 ms.
+      assert.deepEqual(clock.remaining(),[100,interval]);
+      ctx.diagnostic('Ciclo '+n+' · vencimiento '+due+' · validación 1 · meses 3 · actividades 0 · próximo '+t.data().nextPeriodicRun);
+    }
+  }
+  await assert.rejects(journey(true),{name:'AssertionError',actual:'startup',expected:'visible'});
+  ctx.diagnostic('Control negativo · se detuvo la propagación al volver · permaneció startup en vez de visible');
+  await journey(false);
+});
+
+// 2.6.2. Tráfico simulado sin acceso a la red. El diagnóstico copiado nunca contiene meses ni claves.
+test('262 un mes con fechas y otro sin copia pasan por esperas, relectura y recuperación independiente',async ctx=>{
+  const events=[event(7)], db=fixture({events,old:[current],missing:[older],changes:[result(7,start-60000)]});
+  const baseline=clone(db[V].calendar), prior=clone(db[H].changes.find(x=>x.key===current));
+  const t=tab(db,{events,reply({id,n,fire}){
+    if(id===current&&n===1){fire();throw Error('cabeceras');}
+    if(id===older&&n<=2)return {ok:false,status:429,headers:{get:()=>n===1?'120':'300'}};
+  }});
+  await t.init();
+  const steps=[];
+  const cycle=async(dt,expected)=>{
+    t.now(start+dt);
+    const pos=t.log.requests.length;
+    const r=await t.run(dt?'visible':'startup');
+    await t.api.readCache();t.api.render();
+    const {activeFailures,recentIncidents,lastRun}=t.diagnostic();
+    const got=[r.calendarRequested,r.calendarErrors,r.calendarWaiting,activeFailures.length,recentIncidents.length];
+    assert.deepEqual(got,expected);
+    assert.equal(lastRun.calendarErrors,r.calendarErrors);
+    assert.equal(t.log.requests.slice(pos).filter(x=>pair.includes(x)).length,expected[0]);
+    assert.equal(t.row(activity).dataset.id,activity);
+    assert.equal(t.data().store.auto[activity].t,start-60000);
+    assert.equal(activeFailures.some(x=>x.stage!=='calendar'),false);
+    steps.push([dt,...got]);
+  };
+  await cycle(0,[2,2,0,2,2]);
+  assert.match(t.summary,/copia vencida/);assert.match(t.summary,/sin copia/);
+  assert.deepEqual(db[V].calendar,baseline);assert.deepEqual(db[H].changes.find(x=>x.key===current),prior);
+  for(const dt of [100,1000,119999])await cycle(dt,[0,0,2,2,2]);
+  assert.match(t.notice,/octubre/);assert.match(t.notice,/diciembre/);
+  assert.doesNotMatch(detail(t),/recuperado/);
+  await cycle(120000,[2,1,0,1,3]);
+  assert.equal(db[V].calendar[current],start+120000);assert.equal(db[V].calendar[older],undefined);
+  assert.match(t.notice,/octubre/);assert.doesNotMatch(t.notice,/diciembre/);
+  assert.match(detail(t),/diciembre de 2026 \(recuperado\)/);
+  await cycle(419999,[0,0,1,1,3]);
+  assert.equal(t.diagnostic().activeFailures[0].retryInMinutes,1);
+  await cycle(420000,[1,0,0,0,3]);
+  assert.equal(db[V].calendar[older],start+420000);
+  assert.match(detail(t),/octubre de 2026 \(recuperado\)/);
+  assert.doesNotMatch(t.summary,/Calendario pendiente/);
+  await cycle(420100,[0,0,0,0,3]);
+  assert.deepEqual(t.log.requests.filter(x=>pair.includes(x)).sort(),[older,older,older,current,current]);
+  ctx.diagnostic('ms, consultas, fallos nuevos, esperas, activos, incidentes '+JSON.stringify(steps));
+});
+test('262 sin intentos nuevos, una copia válida y un mes ausente se distinguen sin divulgar identificadores',async()=>{
+  const failed=[current,older].map(m=>failure('calendar:'+m,start,{code:'HTTP',details:{http:429,retryAfterMs:300000}}));
+  const db=fixture({missing:[older],events:[event(7)],changes:[result(7,start-60000),failure(activity),...failed]});
+  const t=tab(db,{at:start+60000});await t.init();await t.run();
+  const before=clone([db,t.log.requests,t.log.storage]);
+  const d=t.diagnostic(),row=t.row(activity).html,summary=t.summary;
+  assert.equal(d.lastRun.calendarErrors,0);
+  assert.equal(d.lastRun.calendarRequested,0);
+  assert.equal(d.activeFailures.length,3);assert.equal(d.recentIncidents.length,0);
+  assert.match(row,/Verificado el [\s\S]*Último intento fallido/);
+  assert.match(row,/Espera activa.*1 min/);
+  assert.match(summary,/sin copia.*4 min/i);
+  assert.match(summary,/copia vigente.*última comprobación válida.*último intento fallido/i);
+  assert.match(summary,/no se consultaron meses/i);
+  const c=d.activeFailures.filter(f=>f.stage==='calendar');
+  assert.deepEqual(c.map(f=>f.calendarCopy).sort(),['fresh','missing']);
+  assert.deepEqual(c.map(f=>[f.failedAgeMinutes,f.retryInMinutes]),[[1,4],[1,4]]);
+  assert.equal(c.find(f=>f.calendarCopy==='fresh').lastValidAgeMinutes,1);
+  assert(!Object.hasOwn(c.find(f=>f.calendarCopy==='missing'),'lastValidAgeMinutes'));
+  t.view({course:'8',limit:5,activityTypes:['forum']});
+  assert.deepEqual(t.diagnostic().activeFailures,d.activeFailures);
+  assert.doesNotMatch(JSON.stringify(d),/2026-12|octubre|diciembre|assign:|calendar:|ficticio|sesskey|userid|Curso |Trabajo /i);
+  assert.deepEqual([db,t.log.requests,t.log.storage],before);
+});
+for(const phase of ['headers','body']){
+  for(const kind of ['normal','absent','null','nocode']){
+    test('262 TIMEOUT en '+phase+' con signal.reason '+kind+' y cabeceras fraccionarias',async()=>{
+      let tick=0;
+      class Controller extends AbortController{
+        abort(){
+          super.abort();
+          if(kind!=='normal')Object.defineProperty(this.signal,'reason',{value:kind==='null'?null:kind==='nocode'?{}:undefined});
+        }
+      }
+      const db=fixture({old:[current]}),before=db[V].calendar[current];
+      const t=tab(db,{controller:Controller,monotonic:()=>tick,reply({id,fire,body}){
+        if(id!==current)return;
+        tick=phase==='headers'?15000.75:45.625;
+        if(phase==='headers')fire();
+        return response261(async()=>{tick=15001.25;fire();return body;});
+      }});
+      await t.init();const run=await t.run(),f=t.data().failures['calendar:'+current];
+      assert.equal(f.code,'TIMEOUT');assert.equal(f.details.phase,phase);
+      assert.equal(f.details.headersMs,phase==='headers'?15001:46);
+      assert.equal(db[V].calendar[current],before);
+      assert.deepEqual([run.calendarErrors,run.observation.transport.calendar.success],[1,0]);
+    });
+  }
+}
+test('262 sin cabeceras no se inventa duración, prevalecen cancelación, cuenta y espera del servidor',async()=>{
+  for(const state of ['timeout','cancel','account','429']){
+    const external=new AbortController();
+    const t=tab(fixture(),{reply({fire,body}){
+      if(state==='timeout'){fire();throw Error('timeout');}
+      if(state==='429'){fire();return {ok:false,status:429,headers:{get:()=> '250'}};}
+      return response261(async()=>{
+        if(state==='cancel')external.abort();
+        else {fire();t.replaceIdentity();}
+        return body;
+      });
+    }});
+    await t.init();
+    await assert.rejects(t.api.request(origin+'/my/',{},15000,external.signal),e=>{
+      assert.equal(e.code,({timeout:'TIMEOUT',cancel:'CANCELLED',account:'ACCOUNT_CHANGED','429':'HTTP'})[state]);
+      if(state==='timeout')assert.equal(C.failureRecord(e,null,start).details.headersMs,undefined);
+      if(state==='429')assert.equal(e.details.retryAfterMs,250000);
+      return true;
+    });
+  }
+});
+
+for(const arrivals of [false,true]){
+  test('262 turnos de Actualizar con población '+(arrivals?'creciente':'estable'),async ctx=>{
+    const ids=Array.from({length:12},(_,i)=>i+11);
+    const events=[...ids.map(i=>event(i)),event(31),event(32,'forum')];
+    const changes=[...ids.map(i=>result(i,start-(i>=19?360000:120000),i>12)),manual(31,'assign'),manual(32)];
+    const db=fixture({events,old:[current],changes});
+    for(const i of ids.slice(-4)){
+      const t=start-360000;
+      db[V].records['assign:'+i]={stateAt:t,t,grade:'9,00 / 10,00',gradeAt:t};
+    }
+    const tab1=tab(db,{events});await tab1.init();
+    const firstVisit=new Map(),trace=[];
+    for(let n=0;n<6;n++){
+      const now=start+n*60000;
+      if(arrivals)events.push(event(500+n));
+      tab1.now(now);
+      const pos=tab1.log.requests.length;
+      await tab1.api.load('refresh',undefined,now);
+      const r=tab1.data().lastRun, sent=tab1.log.requests.slice(pos).filter(x=>x.startsWith('assign:'));
+      assert.equal(new Set(sent).size,sent.length);
+      assert(!sent.includes('assign:31')&&!sent.includes('forum:32'));
+      assert.equal(r.ordinaryChecked,arrivals?1:0);
+      assert.equal(r.refreshChecked,3);
+      if(arrivals)assert(sent.includes('assign:'+(500+n)));
+      if(!n){
+        assert.deepEqual(r.observation.planGroups,{pending:2,awaitingGrade:6,graded:4,retired:0});
+        assert(sent.includes('assign:11'));assert.equal(r.refreshDeferred,9);
+      }
+      assert.equal(r.refreshDeferred,r.observation.batchDeferred);
+      for(const k of sent)if(!firstVisit.has(k))firstVisit.set(k,n+1);
+      trace.push(sent);
+      if(!n){
+        tab1.now(now+59999);
+        await tab1.api.load('refresh',undefined,now+59999);
+        const paused=tab1.data().lastRun;
+        assert.equal(paused.checked,0);assert(paused.observation.cooldownDeferred>=9);
+      }
+    }
+    const turns=ids.map(i=>firstVisit.get('assign:'+i));
+    assert(turns.every(Number.isInteger));
+    ctx.diagnostic('turnos hasta la primera lectura '+JSON.stringify({turns,trace}));
+  });
+}
+test('262 misma entrega tras un solo Actualizar elegible o conservada en el intervalo',async()=>{
+  for(const elapsed of [59999,60000]){
+    const events=[event(7)],before=result(7,start-120000,false);
+    const db=fixture({events,old:[current],changes:[before]});
+    db[V].lastRefreshBatchAt=start-elapsed;
+    const t=tab(db,{events});await t.init();
+    t.view({},'pendientes');assert(t.row(activity));assert.equal(t.data().store.auto[activity].done,false);
+    await t.api.load('refresh',undefined,start);
+    const d=t.data(),live=elapsed===60000;
+    assert.equal(d.store.auto[activity].done,live);
+    assert.equal(t.log.requests.filter(k=>k===activity).length,Number(live));
+    assert.equal(d.lastRun.refreshChecked,Number(live));assert.equal(d.lastRun.refreshDeferred,Number(!live));
+    assert.equal(d.lastRun.observation.coverage[live?'verifiedLive':'cachedDeferred'],1);
+    t.view({},live?'entregadas':'pendientes');
+    assert.match(t.row(activity).html,live?/Entregada según Moodle/:/Verificación aplazada/);
+    if(!live)assert.equal(d.store.auto[activity].t,before.value.t);
+  }
+});
+
+// Reusar exclusivamente el coordinador sintético FIFO de S2. No ejecutar otras suites ni variantes.
+function pairedTabs(db,opts={}){
+  const fragment=input('tests/s2-concurrency.test.cjs').match(/function createLockManager\(\) \{[\s\S]+?\n\}/);
+  assert(fragment);
+  const pool=vm.runInNewContext('('+fragment[0]+')()',{}, {timeout:1000}).forOrigin(origin);
+  const pair=[1,2].map(i=>tab(db,{...opts,reply:i===1?opts.reply:undefined,lockPool:pool.apiForOwner(i)}));
+  return {a:pair[0],b:pair[1],idle:()=>assert.equal(pool.held.size+pool.queues.size,0),
+    waiting:()=>assert(pool.queues.size>0)};
+}
+test('262 dos pestañas coinciden y una lectura antigua termina al final de una decisión manual',async()=>{
+  const events=[event(7),event(90,'forum')], db=fixture({events,old:[current],changes:[result(7,start-120000,false)]});
+  events.push(event(9));
+  const {a,b,idle}=pairedTabs(db,{events});
+  await Promise.all([a.init(),b.init()]);
+  const late=await b.oldRead();
+  await Promise.all([a.api.load('refresh',undefined,start),b.api.load('refresh',undefined,start)]);
+  const runs=[a.data().lastRun,b.data().lastRun];
+  assert.deepEqual(runs.map(r=>r.newActivities).sort(),[0,1]);
+  assert.equal(runs.filter(r=>r.shared).length,1);
+  const traffic=[...a.log.requests,...b.log.requests];
+  assert.equal(traffic.filter(k=>k==='session').length,1);
+  assert.equal(traffic.filter(k=>k===current).length,1);
+  for(const k of [activity,'assign:9'])assert.equal(traffic.filter(v=>v===k).length,1);
+  await b.api.changeManual('forum:90','yes',true);
+  await late();await a.api.readCache();a.api.render();
+  assert.equal(b.data().store.manual['forum:90'],'yes');
+  assert.equal(b.data().store.auto[activity].done,true);
+  assert.deepEqual(b.data().store,a.data().store);
+  assert.equal(db[H].changes.filter(x=>x.type==='manual').length,1);
+  idle();
+});
+for(const state of ['cierre','cambio de cuenta']){
+  test('262 pestaña oculta detenida, espera y continuidad con '+state,async()=>{
+    const events=[event(7),event(90,'forum')];
+    const db=fixture({events,old:[current],changes:[result(7,start-day,false),manual(90)]});
+    const before=clone(db);
+    const arrival=Promise.withResolvers(),release=Promise.withResolvers();
+    const {a,b,idle,waiting}=pairedTabs(db,{events,reply({id,body}){
+      if(id===current)return response261(async()=>{arrival.resolve();await release.promise;return body;});
+    }});
+    await Promise.all([a.init(),b.init()]);
+    const first=a.run('startup');
+    await arrival.promise;
+    a.document.hidden=true;
+    const waitingRun=b.run('startup');
+    waiting();assert.deepEqual(b.log.requests,[]);
+    if(state==='cambio de cuenta')b.replaceIdentity();
+    a.api.stop(); // Primera acción de pagehide. El servidor simulado ignora el aborto.
+    release.resolve();
+    await Promise.all([first,waitingRun]);idle();
+    assert.equal(a.data().stopped,true);
+    assert.equal(a.log.storage.filter(k=>k==='set').length,0);
+    assert.equal(a.log.requests.filter(k=>k===current).length,1);
+    if(state==='cambio de cuenta'){
+      assert.equal(b.data().stopped,true);assert.deepEqual(b.log.requests,[]);assert.deepEqual(db,before);
+    }else{
+      assert.deepEqual(b.log.requests,['session',current,activity]);
+      assert.equal(b.data().store.auto[activity].done,true);
+      assert.equal(b.data().store.manual['forum:90'],'yes');
+      assert.deepEqual(db[account(43)+'history'],before[account(43)+'history']);
+    }
+  });
+}
+
+test('262 al iniciar simultáneamente las dos pestañas leen la misma novedad sin duplicarla',async ctx=>{
+  const events=[event(7)],db=fixture({events,old:[current],changes:[result(7,start-day,false)]});
+  events.push(event(9));
+  const {a,b,idle}=pairedTabs(db,{events});
+  await Promise.all([a.init(),b.init()]);
+  const runs=await Promise.all([a.run('startup'),b.run('startup')]);
+  idle();
+  const requests=[...a.log.requests,...b.log.requests];
+  ctx.diagnostic('Inicio simultáneo '+JSON.stringify([a.log.requests,b.log.requests]));
+  assert.deepEqual(runs.map(v=>v.newActivities).sort(),[0,1]);
+  assert.equal(requests.filter(x=>x==='session').length,2);
+  for(const k of [activity,'assign:9',current])assert.equal(requests.filter(x=>x===k).length,1,k);
+  for(const t of [a,b]){
+    assert.equal(t.data().store.auto[activity].done,true);
+    assert.equal(t.data().store.auto['assign:9'].done,true);
+    assert.equal(t.list.filter(v=>v.dataset.id==='assign:9').length,1);
+  }
+  assert.deepEqual(a.data().store,b.data().store);
+});

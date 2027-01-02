@@ -57,6 +57,10 @@ async page=>{
   check(await link.evaluate(el=>parseFloat(getComputedStyle(el).transitionDuration)>0),'Transición suave al pasar el cursor');
   await page.mouse.move(0,0);
   await page.keyboard.press('Tab');
+  // Desde el último botón de preferencias, alcanzar el enlace por el orden natural de tabulación.
+  await settings.locator('[data-reset-presentation]').focus();
+  await page.keyboard.press('Tab');
+  if(!await link.evaluate(el=>document.activeElement===el))throw Error('Tab hacia Créditos');
   await link.focus();
   await page.waitForFunction(()=>{
     const el=document.querySelector('.ugr-credits-link');
@@ -68,6 +72,25 @@ async page=>{
   await page.waitForFunction(()=>document.querySelector('.ugr-credits-card').naturalWidth>0);
   check(await dialog.evaluate(el=>el.matches(':modal')),'Diálogo modal nativo');
   check(await close.evaluate(el=>el===document.activeElement),'Foco inicial en cerrar');
+  // Comprobación complementaria del árbol de accesibilidad, al abrir por primera vez.
+  const cd=await page.context().newCDPSession(page);
+  let creditsAX;
+  try{
+    const {nodes}=await cd.send('Accessibility.getFullAXTree');
+    const visible=nodes.filter(x=>!x.ignored);
+    const one=(role,label)=>{
+      const items=visible.filter(x=>x.role?.value===role&&x.name?.value===label);
+      if(items.length!==1)throw Error('Nombre accesible de '+role);
+      return items[0];
+    };
+    const modal=one('dialog','Créditos'),btn=one('button','Cerrar créditos');
+    if(!btn.properties.some(p=>p.name==='focused'&&p.value.value===true)||
+      btn.description?.value!=='También puedes cerrar este diálogo con Escape.')throw Error('Foco o ayuda de Créditos');
+    const lines=(await dialog.locator('.ugr-credits-authors').innerText()).split('\n');
+    const texts=visible.filter(x=>x.role?.value==='StaticText').map(x=>x.name.value.trim());
+    if(lines.length!==4||!lines.every(line=>texts.includes(line)))throw Error('Atribuciones accesibles incompletas');
+    creditsAX={dialog:modal.name.value,button:btn.name.value,help:btn.description.value,focus:true,lines:lines.length};
+  }finally{await cd.detach();}
   check(await dialog.locator('h4').textContent()==='Créditos'&&
     await dialog.locator('.ugr-credits-authors').innerText()==="Basado en Panel de Tareas UG\nJonathan Peñafiel, coautor del proyecto original\nKleber Arteaga, dirección y optimización de Revamp\nCon asistencia de ChatGPT y Codex"&&
     await dialog.locator('strong').textContent()==='#RipMoodle'&&
@@ -107,5 +130,5 @@ async page=>{
   check(await settings.isHidden()&&await link.count()===0,'El enlace desaparece también al cerrar con clic');
   check(await store()===saved,'Abrir y cerrar conserva todos los datos y preferencias');
   check(await metric()===baseline&&requests.length===1&&requests[0]===origin+path,'Una carga local de la carta y cero solicitudes académicas');
-  return {passed,assetRequests:requests.length,academicRequests:0,imageDimensions:image.natural};
+  return {passed,creditsAX,assetRequests:requests.length,academicRequests:0,imageDimensions:image.natural};
 }
