@@ -1,23 +1,23 @@
-# Campus UG Revamp 2.6.2 — Versión estable
+# Campus UG Revamp 2.6.3 — Versión estable
 
-Extensión comunitaria e independiente para Chrome que reúne las actividades del Área personal de Moodle de la Universidad de Guayaquil. Utiliza Manifest V3 y el permiso de almacenamiento local. Este proyecto no es oficial ni está afiliado a la Universidad de Guayaquil o a Moodle.
+Extensión comunitaria e independiente para Chrome que reúne las actividades del Área personal de Moodle de la Universidad de Guayaquil. Utiliza Manifest V3 y el permiso de almacenamiento local. Este proyecto no es oficial ni está afiliado a la Universidad de Guayaquil o a Moodle. En esta versión, el panel distingue mejor una cancelación de un aviso de tiempo agotado. También actualiza las fechas si cambias de zona horaria y evita repetir avisos o redibujar la lista sin necesidad.
 
 ## Instalar o actualizar
 
-Descarga [**Campus-UG-Revamp-2.6.2.zip**](https://github.com/RealMarshy/campus-ug-revamp/releases/download/v2.6.2/Campus-UG-Revamp-2.6.2.zip). Es el único archivo que necesitas. Los archivos **Source code** que también aparecen en [la publicación de GitHub](https://github.com/RealMarshy/campus-ug-revamp/releases/tag/v2.6.2) contienen el código fuente y no sirven para instalar la extensión.
+Descarga [**Campus-UG-Revamp-2.6.3.zip**](https://github.com/RealMarshy/campus-ug-revamp/releases/download/v2.6.3/Campus-UG-Revamp-2.6.3.zip). Es el único archivo que necesitas. Los archivos **Source code** que también aparecen en [la publicación de GitHub](https://github.com/RealMarshy/campus-ug-revamp/releases/tag/v2.6.3) contienen el código fuente y no sirven para instalar la extensión.
 
-Si quieres verificar la descarga, compara la huella SHA-256 del ZIP con la que figura en [SHA256SUMS](https://github.com/RealMarshy/campus-ug-revamp/releases/download/v2.6.2/SHA256SUMS). Si no coinciden, detente antes de extraerlo.
+Si quieres verificar la descarga, compara la huella SHA-256 del ZIP con la que figura en [SHA256SUMS](https://github.com/RealMarshy/campus-ug-revamp/releases/download/v2.6.3/SHA256SUMS). Si no coinciden, detente antes de extraerlo.
 
-**Primera instalación.** Extrae el ZIP en una carpeta permanente. Abre `chrome://extensions`, activa **Modo de desarrollador**, elige **Cargar descomprimida** y selecciona la carpeta que contiene `manifest.json`. Comprueba que la versión **2.6.2** esté activa y que haya una sola copia.
+**Primera instalación.** Extrae el ZIP en una carpeta permanente. Abre `chrome://extensions`, activa **Modo de desarrollador**, elige **Cargar descomprimida** y selecciona la carpeta que contiene `manifest.json`. Comprueba que la versión **2.6.3** esté activa y que haya una sola copia.
 
 **Si ya usas Revamp**, mantén el mismo perfil de Chrome y la carpeta original.
 
 1. Guarda tu trabajo, espera a que termine la sincronización y cierra las pestañas del panel.
 2. Sigue los [pasos para respaldar tus archivos y datos](NOTAS-PARA-ESTUDIANTES.md#si-ya-usas-la-extensión). Si no puedes verificar la copia, aplaza la actualización.
-3. Extrae el ZIP en una carpeta aparte. Copia su contenido en la carpeta original y reemplaza los archivos correspondientes. Deja `manifest.json` en la raíz de esa carpeta.
-4. En `chrome://extensions`, pulsa **Recargar** (⟳) en la ficha existente. Comprueba que siga activa en **2.6.2**, con el mismo identificador. Compara tus datos con el respaldo antes de volver al Área personal.
+3. Extrae el ZIP en una carpeta aparte. Comprueba que el manifiesto indica 2.6.3. Copia el contenido del ZIP en la carpeta original y reemplaza los archivos correspondientes. Deja `manifest.json` en la raíz de esa carpeta.
+4. En `chrome://extensions`, pulsa **Recargar** (⟳) en la ficha existente. Comprueba que siga activa en **2.6.3**, con el mismo identificador y sin errores. Mantén una sola copia activa. Compara tus datos con el respaldo antes de volver al Área personal. Si algo difiere, detente y conserva ambas copias.
 
-Cambiar la instalación, el perfil, el sitio o la cuenta puede afectar el acceso a tus datos. Guardar con una versión anterior puede borrar información que volver a 2.6.2 no reconstruye. No hay restaurador automático.
+Cambiar la instalación, el perfil, el sitio o la cuenta puede afectar el acceso a tus datos. Guardar con una versión anterior puede borrar información que volver a 2.6.3 no reconstruye. Para recuperar una copia verificada, pausa las escrituras y guarda aparte los cambios posteriores. Consulta el apartado de recuperación en las notas para estudiantes. No hay restaurador automático.
 
 ## Elegir una comprobación
 
@@ -58,9 +58,9 @@ Si el panel indica que no pudo comprobar tu sesión, vuelve al Área personal y 
 
 En **Personalizar → Modo desarrollador** puedes configurar la actualización automática cada 10, 15 o 30 minutos, o desactivarla. Personalizar muestra directamente la apariencia, el tamaño del panel, el tamaño de letra y la vista de categorías. **Diagnóstico de verificaciones** muestra la versión, el alcance de la última ejecución y los motivos de los fallos.
 
-Si falla la actualización de un mes del calendario, abre **Diagnóstico de verificaciones** y busca ese mes. Compara la **última comprobación válida** con el **intento fallido** y revisa cuánto falta para volver a intentarlo. Las fechas guardadas pueden seguir visibles aunque la última consulta haya fallado.
+Si falla la actualización de un mes del calendario, abre **Diagnóstico de verificaciones** y busca ese mes. Compara la **última comprobación válida** con el **intento fallido** y revisa cuánto falta para volver a intentarlo. Las fechas guardadas pueden seguir visibles aunque la última consulta haya fallado. Una comprobación pendiente puede aparecer junto a una entrega registrada. Si tienes dudas, abre la actividad en Moodle y revisa el estado del envío.
 
-**Consultar error** aparece si un fallo sigue activo después de agotar su recuperación, si no hay recuperación automática aplicable o si necesitas intervenir, como cuando caduca la sesión. Las comprobaciones pendientes se pueden consultar en **Personalizar → Modo desarrollador → Ver diagnóstico**. Allí puedes copiar el informe técnico sanitizado.
+**Consultar error** aparece si un fallo sigue activo después de agotar su recuperación, si no hay recuperación automática aplicable o si necesitas intervenir, como cuando caduca la sesión. Las comprobaciones pendientes se pueden consultar en **Personalizar → Modo desarrollador → Ver diagnóstico**. Allí puedes copiar el informe técnico. Antes de compartirlo, revisa que no incluya información personal.
 
 ## Privacidad y límites
 

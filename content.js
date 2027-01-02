@@ -2,7 +2,7 @@
   'use strict';
   if (document.getElementById('ugr-panel')) return;
   const C = UGCore, CFG = C.CONFIG, MODS = C.mods, ORIGIN = location.origin;
-  const VERSION = chrome.runtime?.getManifest?.()?.version ?? '2.6.2';
+  const VERSION = chrome.runtime?.getManifest?.()?.version ?? '2.6.3';
   const session = C.identity(document);
   const prefix = `ugr2:${ORIGIN}:${session.userId}:`;
   const historyKey=prefix+'history', lockName='campus-ug-revamp:'+session.userId;
@@ -377,19 +377,29 @@
       signal?.addEventListener('abort',abort,{once:true});
       const requestStart=performance.now();
       let phase='headers', headersMs, http;
-      let timedOut=false;const timeout=setTimeout(()=>{timedOut=true;controller.abort();},timeoutMs);
+      // Gana el primer aborto observable, incluso si el transporte termina tarde.
+      let timedOut=false;
+      const timeout=setTimeout(()=>{
+        if(controller.signal.aborted)return;
+        timedOut=true;
+        controller.abort();
+      },timeoutMs);
       const concurrency=controllers.size;
       const timeoutError=()=>C.problem('TIMEOUT',{phase,elapsedMs:Math.round(performance.now()-requestStart),
         headersMs:headersMs===undefined?undefined:Math.round(headersMs),http,timeoutMs,concurrency});
+      const checkAbort=()=>{
+        if(timedOut)throw timeoutError();
+        if(controller.signal.aborted||wasCancelled())throw C.problem('CANCELLED');
+      };
       try{
-        if(wasCancelled())throw C.problem('CANCELLED');
+        checkAbort();
         if(control?.dispatch && !control.dispatch())return null;
         metrics.requests++;if(net)net.sent++;
         const response=await fetch(url,{...options,credentials:'same-origin',redirect:'manual',signal:controller.signal});
         control?.observe?.();
         headersMs=performance.now()-requestStart;
-        // Una respuesta resuelta después del aborto no acredita la consulta.
-        if(timedOut&&response.ok)throw timeoutError();
+        assertSession();
+        // Conservar redirecciones y errores HTTP, en particular la espera de un 429.
         if(response.type==='opaqueredirect' || response.redirected===true || (response.status>=300 && response.status<400))throw C.problem('REDIRECT');
         if(!response.ok){
           const receivedAt=response.status===429&&effPauseScope==='choice_academic'&&control?.pauseTime
@@ -406,6 +416,7 @@
           }
           throw error;
         }
+        checkAbort();
         let responseUrl, responseRedirected;
         if(withMeta){
           if(typeof response.url!=='string'||response.redirected!==false||(response.type!=='basic'&&response.type!=='default'))
@@ -419,8 +430,7 @@
         const text=await response.text();
         control?.observe?.();
         assertSession();
-        if(wasCancelled())throw C.problem('CANCELLED');
-        if(timedOut)throw timeoutError();
+        checkAbort();
         if(net)net.success++;
         return withMeta
           ? Object.freeze({html:text,transport:Object.freeze({url:responseUrl,redirected:responseRedirected,origin:ORIGIN})})
@@ -429,8 +439,7 @@
         if(net)net.failed++;
         assertSession();
         if(Object.hasOwn(C.ERROR_LABELS,e?.code))throw e;
-        if(timedOut)throw timeoutError();
-        if(controller.signal.aborted)throw C.problem('CANCELLED');
+        checkAbort();
         if(e instanceof TypeError)throw C.problem('NETWORK');
         throw e;
       }finally{if(net){const total=performance.now()-requestStart;net.headersMs+=headersMs??total;net.bodyMs+=Math.max(0,total-(headersMs??total));}clearTimeout(timeout);controllers.delete(controller);signal?.removeEventListener('abort',abort);}
@@ -3279,7 +3288,7 @@
   /* ---------- presentación ---------- */
 
   function rel(ts) {
-    if(ts==null)return 'Sin fecha límite confirmada';
+    if(!Number.isFinite(ts)||!validMoment(ts*1000))return 'Sin fecha límite confirmada';
     const diff = ts * 1000 - Date.now();
     const m = Math.floor(Math.abs(diff) / 60000);
     const h = Math.floor(m / 60);
@@ -3288,25 +3297,35 @@
     return diff < 0 ? `venció hace ${t}` : `vence en ${t}`;
   }
 
-  // Compartir los dos formatos entre filas. La hora relativa se calcula en cada renderizado.
+  // Los formatos se comparten entre filas. La hora relativa se calcula en cada renderizado.
   const dueFormat=timeZone=>new Intl.DateTimeFormat('es-EC',{
     weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone
   });
-  const localDue=dueFormat(),campusDue=dueFormat('America/Guayaquil');
+  const campusDue=dueFormat('America/Guayaquil');
+  let localZone,localDue,verificationDay,verificationTime;
+  // Una zona por vista. Solo cambia la presentación, nunca la marca guardada.
+  function refreshDateFormats(){
+    const timeZone=new Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if(localDue&&localZone===timeZone)return false;
+    localDue=dueFormat(timeZone);
+    verificationDay=new Intl.DateTimeFormat('es-EC',{day:'2-digit',month:'2-digit',year:'numeric',timeZone});
+    verificationTime=new Intl.DateTimeFormat('es-EC',{hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZone});
+    localZone=timeZone;
+    return true;
+  }
+  refreshDateFormats();
+  const validMoment=ms=>Number.isFinite(ms)&&ms>0&&ms<=8.64e15;
   const fmtDate=(ts,timeZone)=>{
-    if(ts==null)return '';
-    const ms=ts*1000;
-    if(!Number.isFinite(ms)||Math.abs(ms)>8.64e15)return '';
-    return (timeZone==='America/Guayaquil'?campusDue:localDue).format(ms);
+    if(!Number.isFinite(ts)||!validMoment(ts*1000))return '';
+    if(timeZone===undefined)return localDue.format(ts*1000);
+    return timeZone==='America/Guayaquil'?campusDue.format(ts*1000):'';
   };
-  const verificationDay=new Intl.DateTimeFormat('es-EC',{day:'2-digit',month:'2-digit',year:'numeric'});
-  const verificationTime=new Intl.DateTimeFormat('es-EC',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
-  const verificationDate=time=>time>0?`Verificado el ${verificationDay.format(time)} a las ${verificationTime.format(time)}`:'';
+  const verificationDate=time=>validMoment(time)?`Verificado el ${verificationDay.format(time)} a las ${verificationTime.format(time)}`:'';
   const joinStatus=(...parts)=>parts.filter(Boolean).join(' · ');
 
   const retryMinutes=(id,f,now)=>Math.max(0,Math.ceil(
     (Math.max(retiredModules.has(id)?C.retiredRetryAt(f):f.retryAt,serverDeadline(f))-now)/60000));
-  const attemptDate=(label,t,now)=>t>0&&t<=now?label+' el '+verificationDay.format(t)+' a las '+verificationTime.format(t):'';
+  const attemptDate=(label,t,now)=>validMoment(t)&&t<=now?label+' el '+verificationDay.format(t)+' a las '+verificationTime.format(t):'';
   function retryLabel(it,recovery){
     const id=key(it), f=failures[id];
     if(!f||it.mod==='forum')return '';
@@ -4162,7 +4181,8 @@
     if(minimal.textContent!==notice)minimal.textContent=notice;
   }
 
-  function displayDiagnosticDates(){
+  function displayDiagnosticDates(event){
+    if(event?.type==='toggle'&&refreshDateFormats())return render();
     const list=ui('[data-dates-list]');
     if(!ui('[data-diagnostic-dates]').open||stopped){
       if(list.textContent)list.textContent='';
@@ -4277,8 +4297,8 @@
     full:'Opciones completas',
     restricted:'Acceso restringido'
   };
-  const fmtDiscoveredMoment=ts=>ts>0?`${verificationDay.format(ts)} ${verificationTime.format(ts)}`:'';
-  const fmtDiscoveredClock=ts=>ts>0?verificationTime.format(ts):'';
+  const fmtDiscoveredMoment=ts=>validMoment(ts)?`${verificationDay.format(ts)} ${verificationTime.format(ts)}`:'';
+  const fmtDiscoveredClock=ts=>validMoment(ts)?verificationTime.format(ts):'';
 
   function discoveredFailureMessage(code){
     if(code==='NETWORK')return 'No se pudo conectar con Moodle. Puedes volver a intentar.';
@@ -4735,6 +4755,7 @@
   }
 
   function renderDiscovered(activeCourse,activeBounds){
+    if(activeCourse===undefined&&refreshDateFormats())return render();
     const now=Date.now();
     renderDiscoveredRows(activeCourse,activeBounds,now);
     if(ui('#ugr-diagnostic').open)writeDiagnostic(now);
@@ -4957,6 +4978,9 @@
   }
 
   function render(){
+    // Esta vista ya incorpora los cambios agrupados por schedule().
+    if(renderTimer){clearTimeout(renderTimer);renderTimer=null;}
+    refreshDateFormats();
     metrics.renders++;
     const hadTabFocus=categoryTabs.contains(document.activeElement);
     displayPreferences();
@@ -4984,7 +5008,8 @@
       cancelButton.hidden=hideCancel;
       if(restoreFocus)ui('[data-personalize]').focus({preventScroll:true});
     }
-    panel.querySelector('.ugr-note').textContent=state.progress;
+    const progressNote=ui('.ugr-note');
+    if(progressNote.textContent!==state.progress)progressNote.textContent=state.progress;
     const countsByTab=Object.fromEntries(TABS.map(t=>[t.id,0]));
     for(const {b,awaitingConfirmation} of filteredRows)for(const t of TABS)
       if(C.matchesCategory(t.id,b,awaitingConfirmation))countsByTab[t.id]++;
@@ -5118,7 +5143,7 @@
     const activeSummary=records.length?'Fallos activos en todos los cursos · '+Object.entries(counts).map(([code,n])=>`${C.ERROR_LABELS[code]}: ${n}`).join(' · '):'Sin fallos activos.';
     const retryNote=records.some(f=>f.retryInMinutes===0)?' Una espera de 0 min indica que el plazo terminó. No confirma un nuevo intento.':'';
     const noAttempts=records.some(f=>f.stage==='activity')&&lastRun.initialChecked===0
-      ?' No se comprobaron actividades en este ciclo. Se mantienen los fallos pendientes.':'';
+      ?' No se comprobaron actividades en este ciclo. Una comprobación pendiente no significa que falte entregar la actividad.':'';
     const sessionNotice=sessionFailure&&(connectionMessages[sessionFailure.code]||'No se pudo comprobar la sesión. Vuelve al Área personal y pulsa Actualizar.');
     displayStatus([state.error||sessionNotice,activityNotice(activityAlerts,filteredRows,list),calendar.notice].filter(Boolean).join(' '));
     const closeNote=lastRun.unknownClose>0
@@ -5454,6 +5479,7 @@
       return;
     }
     if(!sessionIsCurrent())return;
+    if(running&&refreshDateFormats())render();
     reconcileStorage(true);
     if(canRunPeriodic()&&Date.now()>=periodicDue())runPeriodic('visible');
     else{schedulePeriodic();load('normal',undefined,undefined,'visible');}

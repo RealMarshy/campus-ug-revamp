@@ -94,7 +94,7 @@ function block(start,end){
 const getter=block('  async function checkDone(','  function rememberDiscoveredPause(');
 const catcher=block('          observation.failedAttempts++;\n          if([\'REDIRECT\'','        }finally{');
 const recorder=block('  function recordFailure(','  function resolveFailure(');
-const renderer=block('  const verificationDay=','  const joinStatus=')+
+const renderer=block('  const dueFormat=','  const joinStatus=')+
   block('  const joinStatus=', '\n\n')+block('  const assignmentOptions=','  const feedbackOptions=')+
   block('  const discoveredQuizAvailability=', '  function updateDiscoveredActions(');
 function runtime(doc,problem){
@@ -360,7 +360,7 @@ function label(auto,manual,failure,position='top'){
   const id='assign:3',store={auto:{[id]:auto},manual:{[id]:manual}};
   const line=start=>block(start,'\n')+'\n';
   const render=line('  const key=it=>')+line('  const completion=it=>')+line('  const actionable=phase=>')+
-    block('  const evaluationGrade=it=>','  const manualLabels=')+block('  const verificationDay=','\n\n')+
+    block('  const evaluationGrade=it=>','  const manualLabels=')+block('  const dueFormat=','\n\n')+
     block('  const confirmedLabels=','  const panel=document.createElement(');
   return vm.runInNewContext(render+'\nsourceLabel(it,"pending")',{C,it:item,state:{store},failures:{[id]:failure},
     preferences:{position},retiredModules:new Set(),stamps:{[id]:{stateAt:auto.t,t:first}}});

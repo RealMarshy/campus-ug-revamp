@@ -2,6 +2,25 @@
 
 Campus UG Revamp se basa en Panel de Tareas UG. La atribución completa figura en el README de la extensión.
 
+## 2.6.3 · Versión estable
+
+- **Cancelación y tiempo de espera.** Si cancelas una comprobación antes de que se agote el plazo, se conserva la cancelación. Si se agota primero el plazo, el panel lo indica. Se mantienen las pausas que solicite Moodle.
+- **Fechas.** Cuando cambias de zona horaria, el panel actualiza la hora local al volver a dibujar la lista. La hora del campus sigue en la zona de Guayaquil. Las fechas que no se pueden interpretar quedan ocultas.
+- **Diagnóstico.** Una comprobación pendiente puede coexistir con una entrega registrada. El aviso se refiere a la consulta del estado. Si el texto del aviso sigue igual, el panel evita volver a escribirlo.
+- **Lista de actividades.** El panel evita redibujar la lista cuando la vista ya está al día. En los ensayos hubo menos repintados. Los tiempos variaron según la cantidad de actividades y pestañas.
+
+Se ampliaron las comprobaciones de recuperación tras una desconexión y de cambios simultáneos entre pestañas. Se mantienen las reglas de reintento, el permiso de almacenamiento y los formatos del historial y la caché. **Actualizar** puede reutilizar datos guardados. Cuando aparece **Comprobar esta actividad**, se revisa solo esa fila. En **Actividades adicionales del curso** puedes comprobar una actividad a la vez. Los foros continúan bajo control manual y el seguimiento académico de Choice sigue desactivado.
+
+### Privacidad y recuperación
+
+Revamp consulta páginas de actividades con tu sesión. Según la configuración de Moodle, esas consultas podrían registrar visitas o contar para una condición de finalización basada en ver la actividad. Este efecto sigue sin confirmarse en Moodle UG. La extensión no envía tareas ni respuestas, no inicia cuestionarios ni publica en foros. Los datos se guardan en el perfil de Chrome, separados por sitio y cuenta. Antes de compartir un diagnóstico, revisa el contenido y oculta nombres, identificadores, notas, enlaces privados y cualquier otro dato personal.
+
+Antes de actualizar, guarda tu trabajo, espera a que terminen las operaciones y pausa las escrituras. Guarda copias privadas de los archivos y de los datos de Revamp. Comprueba que puedes recuperarlas y que coinciden todos los archivos, claves y valores. Si no puedes verificarlas, aplaza la actualización. Mantén la misma carpeta, perfil e identificador. El ZIP del programa no contiene tus datos.
+
+Al volver a guardar datos, las versiones 2.5.0 y 2.5.1 pueden borrar la fecha de calificación (`gradeAt`) y el indicador de intento sin confirmar (`quizUnfinished`). La versión de prueba P3-B1 puede borrar `quizUnfinished` y las entradas `choice:*` de `discoveredEvidence`. P3-B2 puede borrar `quizUnfinished`. Volver a 2.6.3 no reconstruye lo perdido.
+
+Si necesitas recuperar datos, detén las escrituras y guarda por separado los cambios posteriores. Conserva intacto el respaldo verificado. Recupera la copia en un destino vacío del mismo sitio de Moodle y de la misma cuenta. Comprueba cada clave y su valor antes de volver a usar el panel. No hay restaurador automático.
+
 ## 2.6.2 · Versión estable
 
 - **Calendario.** El diagnóstico distingue la última comprobación válida de cada mes, el intento fallido y la espera aproximada. Indica si la copia está vigente, vencida, ausente o sin una fecha de comprobación válida. También avisa cuando el ciclo termina sin consultar meses.

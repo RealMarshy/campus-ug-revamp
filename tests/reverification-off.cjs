@@ -23,9 +23,12 @@ const program=new vm.Script([
   'const titleInput={},nil=()=>{},displayDateRange=nil,displayTerm=nil,updateAppearance=nil,displayPreferences=nil;',
   cut('  const ui=selector=>panel.querySelector(selector);','  const creditsLink='),
   cut("  let courseSignature='';",'  function displayTitle('),
+  cut('  const fmtDiscoveredMoment=','\n'),
+  cut('  const fmtDiscoveredClock=','\n'),
   cut('  const termLabel=','\n'),
   cut('  function renderDiscovered(activeCourse',"  panel.addEventListener('click',captureVisit)"),
   'function click(e){',
+  cut("    if(e.target.closest('[data-cancel]')){","    if(e.target.closest('[data-discovered-toggle]')){"),
   cut("    const openDiagnostic=e.target.closest('[data-open-diagnostic]", "    if(e.target.closest('[data-reset-title]'))"),
   cut("    const control=e.target.closest('[data-reverify]');","    const toggle=e.target.closest('[data-toggle]')"),
   '}',
@@ -36,6 +39,8 @@ const program=new vm.Script([
   '}',
   'globalThis.api={readCache,render,runPeriodic,schedulePeriodic,anchor:v=>{periodicAnchor=v;},changeManual,assertSession,load,click,stop,request,pending:()=>running,',
   'view(p,tab){preferences=C.presentation({schema:1,autoRefreshMinutes:0,position:"top",...p});state.tab=tab;render();},',
+  'dates:{fmtDate,verificationDate,attemptDate,fmtDiscoveredMoment,fmtDiscoveredClock},',
+  'resources:()=>[controllers.size,inflight.size,queued.size,Number(!!running),Number(!!discoveredPause)],',
   'snapshot:()=>({metrics,lastRun,lastPeriodicRun,nextPeriodicRun,failures,stamps,diagnosticData,incidents,store:state.store,stopped,error:state.error,preferences,calendarTimes,off:!isAcademicChoiceEnabled()})};',
   '})();'
 ].join('\n'),{filename:'panel-off.js'});
@@ -115,9 +120,9 @@ function panelDOM(document){
   }};
   return {elements,ui,list};
 }
-function tab(db,{user=42,at=start,events=[],timeout=()=>false,afterPlanMs=0,failWrite=false,reply,monotonic,clock,lockPool,controller=AbortController}={}){
+function tab(db,{user=42,at=start,events=[],timeout=()=>false,afterPlanMs=0,failWrite=false,reply,monotonic,clock,lockPool,zone,controller=AbortController}={}){
   let now=at,identity=user,nextRead,copy,alarm;
-  const log={requests:[],storage:[],timers:[],violations:[]},seen=new Map();
+  const log={requests:[],storage:[],timers:[],violations:[],active:new Set(),formats:0,rebuilds:0},seen=new Map();
   const doc=page(()=>identity),document=clock?Object.assign(new EventTarget(),doc):doc;
   const {elements,ui,list}=panelDOM(document);
   const guard=(ok,why)=>{if(!ok){log.violations.push(why);throw Error(why);}};
@@ -150,7 +155,7 @@ function tab(db,{user=42,at=start,events=[],timeout=()=>false,afterPlanMs=0,fail
   const env=vm.createContext({elements,document,DOMParser,Date:Clock,location:{origin},chrome:{storage:{local}},
     navigator:{onLine:true,locks,clipboard:{async writeText(data){copy=data;}}},
     performance:{timeOrigin:at,now:()=>monotonic?monotonic():now-at,getEntriesByType:()=>[]},AbortController:controller,URL,URLSearchParams,TextEncoder,structuredClone,
-    sessionStorage:{getItem:()=>null},clearInterval(){},clearTimeout(){},setTimeout(fn,ms){log.timers.push(ms);alarm=fn;return log.timers.length;},
+    sessionStorage:{getItem:()=>null},clearInterval(){},clearTimeout(k){log.active.delete(k);},setTimeout(fn,ms){log.timers.push(ms);alarm=fn;log.active.add(log.timers.length);return log.timers.length;},
     async fetch(url,opts){
       guard(C.allowsRequest(url,opts,origin)&&opts.credentials==='same-origin'&&opts.redirect==='manual','ruta');
       let id,body;
@@ -169,13 +174,17 @@ function tab(db,{user=42,at=start,events=[],timeout=()=>false,afterPlanMs=0,fail
       seen.set(id,(seen.get(id)||0)+1);
       if(reply){
         const fire=alarm;
-        const action=reply({id,n:seen.get(id),body,fire,signal:opts.signal,move:v=>{now=v;}});
+        const action=reply({network:()=>vm.runInContext("new TypeError('transporte local interrumpido')",env),id,n:seen.get(id),body,fire,signal:opts.signal,move:v=>{now=v;}});
         if(action)return action;
       }
       if(timeout(id,seen.get(id))){alarm();guard(opts.signal.aborted,'alarma ajena');throw Error('cabeceras');}
       return {status:200,ok:true,redirected:false,headers:{get:()=>null},async text(){return body;}};
     }
   },{codeGeneration:{strings:false,wasm:false}});
+  // Solo el contexto sintético cambia de zona. No se toca la configuración del host.
+  if(zone)env.Intl={DateTimeFormat:class extends Intl.DateTimeFormat{
+    constructor(locale,opt){super(locale,{...opt,timeZone:opt?.timeZone??zone.value});log.formats++;}
+  }};
   if(clock)clock.install(env,document);
   vm.runInContext(core,env,{timeout:2000});
   if(afterPlanMs){
@@ -192,7 +201,7 @@ function tab(db,{user=42,at=start,events=[],timeout=()=>false,afterPlanMs=0,fail
     const d=clone(a.snapshot());
     assert(d.off);assert(!d.error||d.stopped,d.error);return d;
   };
-  return {log,document,ui,data,view,list,api:a,ready:env.ready,row:id=>list.find(r=>r.dataset.id===id),now:t=>{now=t;},
+  return {log,document,ui,data,view,list,click,api:a,ready:env.ready,row:id=>list.find(r=>r.dataset.id===id),now:t=>{now=t;},
     switchUser(){identity=43;assert.throws(a.assertSession);},
     replaceIdentity(){identity=43;},
     async init(){await a.readCache();view();},
@@ -1113,9 +1122,9 @@ test('261 visibilitychange real del documento simulado tras un día de retroceso
     assert.deepEqual(clock.writes,[null]);
     assert(all.every(m=>db[V].calendar[m]===back));
     assert.equal(t.data().nextPeriodicRun,back+interval);
-    // Tras consultar seis meses, schedule deja también un repintado a 100 ms.
-    assert.deepEqual(clock.remaining(),[100,interval]);
-    ctx.diagnostic('Regreso '+back+' · validación 1 · meses 6 · actividades 0 · sin marca periódica · plazos (repintado, periódico) '+clock.remaining());
+    // El render de cierre absorbe el repintado. Solo debe quedar el vencimiento periódico.
+    assert.deepEqual(clock.remaining(),[interval]);
+    ctx.diagnostic('Regreso '+back+' · validación 1 · meses 6 · actividades 0 · sin marca periódica · plazo periódico '+clock.remaining());
     for(let n=1;n<=2;n++){
       const due=back+n*interval;
       const early=await clock.advance(interval-1,t,base);
@@ -1126,8 +1135,8 @@ test('261 visibilitychange real del documento simulado tras un día de retroceso
       assert.equal(t.data().lastPeriodicRun,due);assert.equal(db[V].lastPeriodicRun,due);
       assert.equal(clock.writes.length,n+1);assert.equal(clock.writes.at(-1),due);
       assert.equal(t.data().nextPeriodicRun,due+interval);
-      // La interfaz también puede tener un repintado a 100 ms.
-      assert.deepEqual(clock.remaining(),[100,interval]);
+      // Tampoco se deja un repintado duplicado al terminar el turno periódico.
+      assert.deepEqual(clock.remaining(),[interval]);
       ctx.diagnostic('Ciclo '+n+' · vencimiento '+due+' · validación 1 · meses 3 · actividades 0 · próximo '+t.data().nextPeriodicRun);
     }
   }
@@ -1396,4 +1405,309 @@ test('262 al iniciar simultáneamente las dos pestañas leen la misma novedad si
     assert.equal(t.list.filter(v=>v.dataset.id==='assign:9').length,1);
   }
   assert.deepEqual(a.data().store,b.data().store);
+});
+
+// 2.6.3: el transporte simulado se retiene aun si la señal fue abortada.
+for(const phase of ['headers','body'])for(const first of ['cancel','timeout'])for(const end of ['ok','reject']){
+  test('263 orden '+first+' primero en '+phase+' y final '+end,async()=>{
+    for(const change of [false,true]){
+      let tick=0;
+      const external=new AbortController(),arrive=Promise.withResolvers(),release=Promise.withResolvers();
+      const db=fixture(),original=clone(db);
+      const t=tab(db,{monotonic:()=>tick,reply({body,fire,signal}){
+        const wait=async()=>{
+          arrive.resolve({fire,signal});await release.promise;
+          if(end==='reject')throw new Error('desconexión ficticia');
+          return body;
+        };
+        tick=43.75;
+        return phase==='headers'?wait().then(()=>response261(async()=>body)):response261(wait);
+      }});
+      await t.init();
+      const r=t.api.request(origin+'/my/',{},15000,external.signal);
+      const {fire,signal}=await arrive.promise;
+      tick=15000.5;
+      // Mismo instante. El orden de entrega, no el reloj, distingue las causas.
+      if(first==='cancel'){external.abort();fire();}else{fire();external.abort();}
+      assert.equal(signal.aborted,true);
+      if(change)t.replaceIdentity();
+      release.resolve();
+      await assert.rejects(r,e=>{
+        assert.equal(e.code,change?'ACCOUNT_CHANGED':first==='cancel'?'CANCELLED':'TIMEOUT');
+        if(e.code==='TIMEOUT'){
+          assert.equal(e.details.phase,phase);
+          assert.equal(e.details.elapsedMs,15001);
+          const f=C.failureRecord(e,null,start);
+          assert.equal(f.details.headersMs,phase==='body'?44:end==='reject'?undefined:15001);
+        }
+        return true;
+      });
+      assert.deepEqual(db,original);
+      assert.deepEqual(t.log.requests,['session']);
+      if(!change)assert.equal(t.log.active.size,0);
+      assert.deepEqual([...t.api.resources()],[0,0,0,0,0]);
+    }
+  });
+}
+test('263 respuestas tardías conservan redirecciones, HTTP y Retry-After solo para la cuenta vigente',async()=>{
+  for(const status of [302,503,429])for(const first of ['timeout','cancel'])for(const change of [true,false]){
+    const ext=new AbortController(),db=fixture(),before=clone(db);
+    const t=tab(db,{reply({fire}){
+      if(first==='cancel')ext.abort();
+      fire();
+      if(first==='timeout')ext.abort();
+      if(change)t.replaceIdentity();
+      return {ok:false,status,headers:{get:()=>status===429?'250':null}};
+    }});
+    await t.init();
+    await assert.rejects(t.api.request(origin+'/my/',{},15000,ext.signal),e=>{
+      assert.equal(e.code,change?'ACCOUNT_CHANGED':status===302?'REDIRECT':'HTTP');
+      if(status===429&&!change){
+        assert.equal(e.details.retryAfterMs,250000);assert.equal(e.pause429.retryAt,start+250000);
+      }
+      return true;
+    });
+    assert.equal(t.api.resources()[4],Number(status===429&&!change));assert.deepEqual(db,before);
+  }
+});
+test('263 recursos de solicitudes consecutivas, cancelación y liberación',async()=>{
+  const events=require('node:events'),db=fixture(),ctrl=new AbortController();
+  const t=tab(db,{reply({fire,n}){if(n%2===0){fire();throw Error('corte');}}});
+  await t.init();
+  for(let i=0;i<32;i++){
+    const signal=i%4<2?ctrl.signal:undefined;
+    const r=t.api.request(origin+'/my/',{},15000,signal);
+    if(i%2)await assert.rejects(r,{code:'TIMEOUT'});else assert.equal(await r,'<main>');
+    assert.equal(events.getEventListeners(ctrl.signal,'abort').length,0);
+    assert.deepEqual([...t.api.resources()],[0,0,0,0,0]);assert.equal(t.log.active.size,0);
+  }
+  assert.equal(t.log.requests.length,32);
+  ctrl.abort();await assert.rejects(t.api.request(origin+'/my/',{},15000,ctrl.signal),{code:'CANCELLED'});
+  assert.equal(t.log.requests.length,32);
+});
+test('263 botón Cancelar antes de la alarma conserva entrega, sello y ausencia de fallo',async()=>{
+  const events=[event(7)],db=fixture({events,changes:[result(7,start-day)]});
+  const arrival=Promise.withResolvers(),release=Promise.withResolvers();
+  const t=tab(db,{events,reply({id,body,fire}){
+    if(id===activity){arrival.resolve(fire);return release.promise.then(()=>response261(async()=>body));}
+  }});
+  await t.init();const run=t.api.load('all');
+  const alarm=await arrival.promise;t.click('[data-cancel]');alarm();release.resolve();await run;
+  assert.equal(t.data().lastRun.cancelled,true);
+  assert.equal(t.data().store.auto[activity].t,start-day);
+  assert.equal(t.data().failures[activity],undefined);
+  assert.equal(t.log.requests.filter(id=>id===activity).length,1);
+  assert.deepEqual([...t.api.resources()],[0,0,0,0,0]);
+});
+
+const dateRef=(ms,zone,opt)=>new Intl.DateTimeFormat('es-EC',{...opt,timeZone:zone}).format(new Date(ms));
+const dueRef=(ms,zone)=>dateRef(ms,zone,{weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
+const dayRef=(ms,zone)=>dateRef(ms,zone,{day:'2-digit',month:'2-digit',year:'numeric'});
+const timeRef=(ms,zone)=>dateRef(ms,zone,{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+test('263 cambio local en la misma pestaña, medianoche y frontera de verano sin modificar sellos',async()=>{
+  const zone={value:'Asia/Tokyo'},events=[event(7)],stamp=start-60000;
+  const db=fixture({events,changes:[result(7,stamp),failure(activity)]});
+  const t=tab(db,{zone});await t.init();
+  const before=clone([db,t.log.requests,t.log.storage]),f=t.api.dates;
+  for(const z of ['Asia/Tokyo','America/New_York','Europe/Madrid','Asia/Tokyo']){
+    zone.value=z;
+    t.ui('[data-diagnostic-dates]').open=true;t.api.render();
+    const row=t.row(activity).html;
+    assert(row.includes(dueRef(events[0].timesort*1000,z)),z+' vencimiento');
+    assert(row.includes('Verificado el '+dayRef(stamp,z)+' a las '+timeRef(stamp,z)),z+' verificación');
+    assert(row.includes('Último intento fallido el '+dayRef(start,z)+' a las '+timeRef(start,z)),z+' intento');
+    assert(t.ui('[data-dates-list]').textContent.includes(timeRef(stamp,z)));
+    for(const ms of [Date.UTC(2026,2,8,6,59),Date.UTC(2026,2,8,7),Date.UTC(2026,11,12,15,1)]){
+      assert.equal(f.fmtDate(ms/1000),dueRef(ms,z));
+      assert.equal(f.fmtDate(ms/1000,'America/Guayaquil'),dueRef(ms,'America/Guayaquil'));
+      assert.equal(f.fmtDiscoveredMoment(ms),dayRef(ms,z)+' '+timeRef(ms,z));
+      assert.equal(f.fmtDiscoveredClock(ms),timeRef(ms,z));
+    }
+  }
+  assert.deepEqual([db,t.log.requests,t.log.storage],before);
+});
+test('263 regreso visible actualiza fecha con la misma carga ordinaria',async()=>{
+  const clock=visibilityClock(false),events=[event(7)],zone={value:'Europe/Madrid'};
+  const db=fixture({events,changes:[result(7,start-60000)]});
+  const t=tab(db,{zone,clock,events,monotonic:clock.now});await t.ready;t.view();
+  const before=clone(db),i=t.log.requests.length;
+  t.document.hidden=true;t.document.dispatchEvent(new Event('visibilitychange'));
+  zone.value='Asia/Tokyo';t.document.hidden=false;t.document.dispatchEvent(new Event('visibilitychange'));await t.api.pending();
+  assert(t.row(activity).html.includes(dueRef(events[0].timesort*1000,zone.value)));
+  assert.deepEqual(t.log.requests.slice(i),['session']);assert.deepEqual(db,before);
+});
+test('263 momentos inválidos no generan fechas ni rompen el renderizado',async()=>{
+  const t=tab(fixture());await t.init();const f=t.api.dates;
+  for(const x of [null,undefined,NaN,Infinity,-Infinity,1e18,'123',{},false]){
+    assert.equal(f.fmtDate(x),'');
+    assert.equal(f.verificationDate(x),'');
+    assert.equal(f.attemptDate('fallo',x,start),'');
+    assert.equal(f.fmtDiscoveredClock(x),'');assert.equal(f.fmtDiscoveredMoment(x),'');
+  }
+  assert.equal(f.fmtDate(start/1000,'Asia/Tokyo'),'');
+});
+
+test('263 desconexión y vuelta escalonada de mes y actividad, sin rejuvenecer la copia',async ctx=>{
+  const events=[event(7),event(90,'forum')];
+  const db=fixture({old:[older],events,changes:[result(7,start-3*day),manual(90)]});
+  const prior=db[V].calendar[older],another=clone(db[account(43)+'history']);
+  let monthOK=false,online=false;
+  const t=tab(db,{events,reply({id,network}){
+    if((id===older&&!monthOK)||(id===activity&&!online))throw network();
+  }});
+  await t.init();
+  const step=async at=>{
+    const p=t.log.requests.length;t.now(at);const r=await t.run();
+    assert.equal(r.observation.session,'validated');assert(!t.data().stopped);
+    assert.equal(t.data().store.manual['forum:90'],'yes');assert.deepEqual(db[account(43)+'history'],another);
+    const sent=t.log.requests.slice(p);ctx.diagnostic(JSON.stringify({dt:at-start,sent,active:t.diagnostic().activeFailures.length}));
+    return sent;
+  };
+  const first=await step(start),cal='calendar:'+older;
+  const {failures:f,store}=t.data();
+  assert.equal(f[activity].code,'NETWORK');assert.equal(f[cal].code,'NETWORK');
+  assert.equal(store.auto[activity].t,start-3*day);assert.equal(db[V].calendar[older],prior);
+  assert.equal(first.filter(k=>k===older).length,1);
+  assert.equal(first.filter(k=>k===activity).length,1+t.data().lastRun.retriesAttempted);
+  monthOK=true;
+  assert.deepEqual(await step(start+1000),['session']);
+  assert.equal(t.diagnostic().activeFailures.length,2);
+  const at=f[cal].retryAt;assert(at>start+1000);
+  assert.deepEqual(await step(at-1),['session']);
+  const partial=await step(at);
+  assert.equal(partial.filter(k=>k===older).length,1);assert.equal(db[V].calendar[older],at);
+  assert.equal(t.diagnostic().activeFailures.length,1);
+  assert.equal(t.data().store.auto[activity].t,start-3*day);
+  assert(t.diagnostic().recentIncidents.length>0);
+  online=true;
+  const due=t.data().failures[activity].retryAt;assert(due>at);
+  assert.deepEqual(await step(due-1),['session']);
+  assert.deepEqual(await step(due),['session',activity]);
+  assert.equal(t.data().store.auto[activity].t,start-3*day);
+  assert.equal(t.data().stamps[activity].stateAt,start-3*day);
+  assert.equal(t.data().stamps[activity].t,due);
+  assert.equal(t.diagnostic().activeFailures.length,0);
+  assert.deepEqual(await step(due+1),['session']);
+});
+test('263 transporte de sesión interrumpido no equivale a perder la cuenta',async()=>{
+  const events=[event(7)],db=fixture({events,changes:[result(7,start-50000)]});
+  const t=tab(db,{events,reply({id,n,network}){if(id==='session'&&n===1)throw network();}});
+  await t.init();const r=await t.run();
+  assert.equal(t.data().stopped,false);
+  assert.equal(t.data().failures.session.code,'NETWORK');
+  assert.notEqual(r.observation.session,'validated');
+  assert.deepEqual(t.log.requests,['session']);assert.equal(t.data().store.auto[activity].t,start-50000);
+  t.now(start+600000);
+  assert.equal((await t.run()).observation.session,'validated');
+  assert.equal(t.data().failures.session,undefined);
+});
+test('263 diagnóstico abierto, ocultar y reactivar la fila con cuatro estados mensuales',async()=>{
+  const months=C.calendarMonths(start),missing=older,expired=current;
+  const [fresh,bad]=months.map(m=>m.key).filter(k=>!pair.includes(k));
+  const failed=[missing,expired,fresh,bad].map(m=>failure('calendar:'+m,start,{code:'HTTP',details:{http:429,retryAfterMs:300000}}));
+  const db=fixture({old:[expired],missing:[missing],events:[event(7)],changes:[result(7,start-60000),failure(activity),...failed]});
+  db[V].calendar[bad]=start-1;
+  const t=tab(db,{at:start+60000});await t.init();const r=await t.run();
+  assert.equal(r.calendarRequested,0);assert.equal(r.checked,0);
+  const before=clone([db,t.log.requests,t.log.storage]);
+  const d=t.diagnostic();assert.equal(d.activeFailures.length,5);
+  assert.equal(d.recentIncidents.length,0);
+  t.click('[data-open-diagnostic], [data-show-diagnostic]');t.ui('#ugr-diagnostic').toggle();
+  for(const position of ['top','hidden','bottom','top']){
+    t.view({position});const row=t.row(activity);
+    assert.equal(row.dataset.id,activity);
+    assert.equal(row.html.includes('Último intento fallido'),position!=='hidden');
+    assert.equal(row.html.includes('Verificado el'),position!=='hidden');
+    assert.match(row.html,/Espera activa.*1 min/);
+    assert.match(t.summary,/copia vigente/);assert.match(t.summary,/copia vencida/);
+    assert.match(t.summary,/sin sello válido/);assert.match(t.summary,/sin copia/);assert.match(t.summary,/4 min/);
+    assert(t.ui('#ugr-diagnostic').open);
+    assert.deepEqual(JSON.parse(t.ui('#ugr-diagnostics').textContent).activeFailures,d.activeFailures);
+  }
+  for(let i=0;i<8;i++){
+    t.view({course:'8',activityTypes:['forum']});assert.equal(t.list.length,0);
+    assert.deepEqual(t.diagnostic().activeFailures,d.activeFailures);
+    t.view({});assert.equal(t.list.length,1);assert.equal(t.diagnostic().activeFailures.length,5);
+  }
+  assert.doesNotMatch(JSON.stringify(d),/2026-1|assign:|calendar:|ficticio|sesskey|userid|Curso |Trabajo /i);
+  assert.deepEqual([db,t.log.requests,t.log.storage],before);
+});
+test('263 dos pestañas, la escritura manual sobrevive a la lectura anterior y al cierre',async()=>{
+  const events=[event(7),event(90,'forum')],db=fixture({events,changes:[result(7,start-3*day),manual(90)]});
+  const {a,b,idle}=pairedTabs(db,{events});
+  await Promise.all([a.init(),b.init()]);
+  const late=await a.oldRead();
+  await b.api.changeManual('forum:90','no',true);
+  await b.one(b.row(activity));await a.api.readCache();
+  const fresh=clone(db);
+  b.api.stop();await late();idle();
+  assert.deepEqual(db,fresh);assert.equal(a.data().store.manual['forum:90'],'no');
+  assert.equal(a.data().store.auto[activity].t,start-3*day);
+  assert.equal(a.data().stamps[activity].stateAt,start-3*day);
+  assert.equal(a.data().stamps[activity].t,start);
+  assert.equal(a.log.requests.length,0);assert.equal(b.log.requests.filter(k=>k===activity).length,1);
+});
+test('263 sin confundir la actividad homónima de otra cuenta',async()=>{
+  const events=[event(7),event(90,'forum')],p=account(43),db=fixture({events,changes:[result(7),manual(90)]});
+  const alt=fixture({events,changes:[result(7,start-1500,false),{type:'manual',key:'forum:90',value:{participation:'no'}}]});
+  db[p+'history']=alt[H];db[p+'verification']=alt[V];
+  const second=clone([db[p+'history'],db[p+'verification']]);
+  const a=tab(db,{events}),b=tab(db,{events,user:43});
+  await Promise.all([a.init(),b.init()]);
+  await a.one(a.row(activity));await b.api.readCache();
+  assert.equal(a.data().store.manual['forum:90'],'yes');assert.equal(b.data().store.manual['forum:90'],'no');
+  assert.equal(b.data().store.auto[activity].done,false);
+  assert.deepEqual([db[p+'history'],db[p+'verification']],second);
+});
+test('263 datos incompletos no inventan entregas ni calificaciones',async()=>{
+  const events=[event(7),event(8),event(90,'forum')];
+  const db=fixture({events,changes:[result(7,start-60000),manual(90),null,{}, {type:'auto',key:other,value:{source:'moodle',t:'ayer'}},
+    {type:'manual',key:'forum:90',value:{}},{type:'failure',key:activity,value:{t:'ayer'}}]});
+  db[H].changes.find(v=>v?.key===current).value.items.push(null,{mod:'assign',id:'x'});
+  db[V].records[other]={t:start+60000,stateAt:start,grade:'99'};
+  db[V].records[activity]=null;
+  const t=tab(db,{events});await t.init();
+  assert.equal(t.data().store.manual['forum:90'],'yes');assert.equal(t.data().store.auto[activity].done,true);
+  assert.equal(t.data().store.auto[other],undefined);
+  assert(t.row(activity).html.includes('Verificado el'));
+  t.view({},'desconocidas');assert.doesNotMatch(t.row(other).html,/Calificación|Verificado el|Entregada según/);
+  assert.equal(t.log.storage.includes('set'),false);
+});
+for(const [key,schema] of [['history',2],['cache',3],['verification',2]]){
+  test('263 preserva formato futuro de '+key+' sin escrituras',async()=>{
+    const db=fixture();db[account(42)+key]={schema,future:{v:123}};
+    const before=clone(db),t=tab(db);
+    await assert.rejects(t.api.readCache());await t.api.load('refresh');
+    assert.deepEqual(db,before);assert.deepEqual(t.log.requests,[]);assert(!t.log.storage.includes('set'));
+  });
+}
+
+test('263 el render final absorbe el repintado pendiente, sin perder el foco',async()=>{
+  const clock=visibilityClock(false),events=[event(7)],db=fixture({events,changes:[result(7,start-60000)]});
+  const t=tab(db,{clock,events,monotonic:clock.now});await t.ready;t.view();
+  await clock.advance(150,t,start);
+  t.row(activity).button.focus();
+  await t.api.load('refresh');
+  const renders=t.data().metrics.renders,before=clone([db,t.log.requests]),html=t.row(activity).html;
+  assert.equal(t.document.activeElement,t.row(activity).button);
+  await clock.advance(150,t,start);
+  assert.equal(t.row(activity).html,html);assert.deepEqual([db,t.log.requests],before);
+  assert.equal(t.data().metrics.renders,renders);
+  t.api.stop();assert.deepEqual(clock.remaining(),[]);
+});
+
+test('263 repintar el mismo estado no reescribe el aviso accesible ni confunde entregas',async()=>{
+  const db=fixture({events:[event(7)],changes:[result(7,start-60000),failure(activity)]});
+  const t=tab(db,{at:start+30000});await t.init();await t.run();
+  const status=t.ui('.ugr-note');
+  let updates=0,note=status.textContent;
+  Object.defineProperty(status,'textContent',{get:()=>note,set:value=>{updates++;note=value;}});
+  const before=clone([db,t.log.requests,t.log.storage]);
+  t.row(activity).button.focus();
+  for(let i=0;i<3;i++)t.api.render();
+  assert.equal(t.document.activeElement,t.row(activity).button);
+  assert.deepEqual([db,t.log.requests,t.log.storage],before);
+  assert.equal(updates,0);
+  assert.match(t.summary,/comprobación pendiente no significa que falte entregar/i);
+  assert.match(t.row(activity).html,/Entregada según Moodle/);
 });

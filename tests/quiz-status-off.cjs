@@ -81,7 +81,7 @@ const getter=block('  async function checkDone(','  function rememberDiscoveredP
 const line=start=>block(start,'\n')+'\n';
 const paint=line('  const key=it=>')+line('  const completion=it=>')+line('  const actionable=phase=>')+
   block('  const evaluationGrade=it=>','  const manualLabels=')+
-  block('  const verificationDay=','  function manualChoice(')+
+  block('  const dueFormat=','  function manualChoice(')+
   block('  const confirmedLabels=','  const panel=document.createElement(');
 const verify=block('          const readHint=visitHints.find','        }finally{');
 const failureCode=block('  function recordFailure(','  function candidates(');

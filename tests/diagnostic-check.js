@@ -162,6 +162,121 @@ async page=>{
  await page.evaluate(async()=>{await fetch('/mode?value=login');localStorage.clear();});await page.reload();await page.waitForFunction(()=>window.fixtureDiagnostic().includes('SESSION_EXPIRED'));check(await page.locator('.ugr-item').count()===0,'Session expiry hides data');
  await fresh('unknownhtml');await page.getByRole('tab',{name:'Sin verificar 1',exact:true}).click();await page.locator('[data-show-diagnostic]').click();await page.setViewportSize({width:1280,height:900});await page.screenshot({path:'output/playwright/diagnostic-desktop-2.0.3.png',fullPage:true});await page.setViewportSize({width:390,height:844});await page.screenshot({path:'output/playwright/diagnostic-mobile-2.0.3.png',fullPage:true});check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Mobile width');
  check((await summary.textContent()).includes('unknownClose')&&!(await summary.textContent()).startsWith('Sin fallos activos.'),'El aviso de error conserva su resumen y la aclaración');
- return {passed, note:'login handled separately because refresh is intentionally disabled'};
+ // 2.6.3: las capturas anteriores siguen correspondiendo a unknownhtml.
+ // Este escenario adicional no sustituye ninguna de las aserciones originales.
+ const insist=(ok,msg)=>{if(!ok)throw new Error('diagnóstico 263: '+msg);};
+ await page.setViewportSize({width:1280,height:900});
+ await page.evaluate(async()=>{
+  await fetch('/mode?value=normal');
+  const C=UGCore,now=Date.now(),p='ugr2:'+location.origin+':42:',changes=[],stamps={};
+  const months=C.calendarMonths(now);
+  const event={id:7,modulename:'assign',eventtype:'due',name:'Práctica de laboratorio',timesort:Math.floor(now/1000)+86400,
+   url:location.origin+'/mod/assign/view.php?id=7',course:{id:7,fullname:'Curso de prueba'}};
+  const failure=key=>changes.push({type:'failure',key,value:{code:'HTTP',attempts:1,t:now-60000,
+   retryAt:now+240000,details:{http:429,retryAfterMs:300000}}});
+  months.forEach(({key},i)=>{
+   if(i){
+    const t=now-(i===1?3*86400e3:90000);
+    const items=i===3?[{...C.item(event,location.origin),synced:t}]:[];
+    changes.push({type:'month',key,value:{t,items,activeIds:items.map(x=>x.id)}});
+    stamps[key]=i===2?now-1000:t;
+   }
+   if(i<4)failure('calendar:'+key);
+  });
+  changes.push({type:'auto',key:'assign:7',value:{done:true,t:now-120000,source:'moodle'}});
+  failure('assign:7');
+  localStorage.fixture=JSON.stringify({[p+'history']:{schema:1,changes},[p+'verification']:{schema:1,records:{},calendar:stamps},
+   [p+'presentation']:{schema:1,position:'top',autoRefreshMinutes:0}});
+ });
+ await page.reload();await wait();
+ const tab=page.locator('[data-tab="entregadas"]'),item=page.locator('li[data-id="assign:7"]');
+ const toggle=page.locator('#ugr-diagnostic > summary'),pre=page.locator('#ugr-diagnostics');
+ const stored=await page.evaluate(()=>{
+  window.w263=0;window.fixtureAuditWrites=()=>window.w263++;
+  Object.defineProperty(navigator,'clipboard',{value:{writeText:async value=>{window.copy263=value;}}});
+  return localStorage.fixture;
+ });
+ const traffic=[],observe=r=>traffic.push(r.method());
+ page.on('request',observe);
+ const cd263=await page.context().newCDPSession(page);
+ const evidence={layout:[],zones:[]};
+ try{
+  const active=page.locator('[data-tab][aria-selected="true"]');
+  await active.focus();
+  for(let i=0;i<5&&(await tab.getAttribute('aria-selected'))!=='true';i++)await page.keyboard.press('ArrowRight');
+  insist(await tab.evaluate(el=>document.activeElement===el&&el.matches(':focus-visible')),'teclado de categorías');
+  await item.waitFor({state:'visible',timeout:3500});
+  const text=await item.textContent();
+  insist(text.includes('Último intento fallido')&&text.includes('Verificado el')&&text.includes('Espera activa'),'fila y espera');
+  const focusVisible263=async sel=>page.evaluate(q=>{
+   const el=document.activeElement,b=el.getBoundingClientRect();
+   return el.matches(q)&&el.matches(':focus-visible')&&b.width>0&&b.height>0&&b.left>=0&&b.right<=innerWidth+1&&
+    el.contains(document.elementFromPoint(b.left+b.width/2,b.top+b.height/2));
+  },sel);
+  await toggle.focus();await page.keyboard.press('Enter');
+  await pre.waitFor({state:'visible',timeout:2500});
+  const description=await summary.textContent();
+  for(const label of ['sin copia','copia vencida','copia vigente','sin sello válido','última comprobación válida','último intento fallido','aprox.','No se consultaron meses','comprobación pendiente no significa'])
+   insist(description.includes(label),'falta '+label+' en '+description);
+  const report=JSON.parse(await pre.textContent());
+  insist(report.activeFailures.length===5&&report.lastRun.calendarRequested===0&&report.lastRun.checked===0&&!report.recentIncidents.length,'poblaciones');
+  const copyTypes=report.activeFailures.filter(x=>x.stage==='calendar').map(x=>x.calendarCopy).sort();
+  insist(copyTypes.join('/')==='expired/fresh/missing/unconfirmed','tipos de copia');
+  const tree=await cd263.send('Accessibility.getFullAXTree');
+  const ax=tree.nodes.filter(n=>!n.ignored);
+  insist(ax.some(n=>n.role.value==='StaticText'&&n.name?.value.includes('sin sello válido')),'detalle accesible');
+  insist(ax.filter(n=>n.role.value==='button'&&n.name?.value==='Copiar diagnóstico').length===1,'control accesible único');
+  evidence.ax=true;
+  for(const width of [1280,390,360]){
+   await page.setViewportSize({width,height:844});
+   const layout=await page.evaluate(()=>{
+    const get=s=>document.querySelector(s);
+    const list=['[data-diagnostic-summary]','#ugr-diagnostics','[data-copy-diagnostic]','[data-id="assign:7"] .ugr-calendar-note'];
+    const boxes=list.map(s=>{
+     const el=get(s),b=el.getBoundingClientRect();
+     return {ok:b.left>=-1&&b.right<=innerWidth+1&&b.width>0&&b.height>0&&el.scrollWidth<=el.clientWidth+1,
+      top:b.top,bottom:b.bottom,delta:el.scrollHeight-el.clientHeight,flow:getComputedStyle(el).overflowY};
+    });
+    return {width:innerWidth,extra:document.documentElement.scrollWidth-innerWidth,boxes,
+     overlap:boxes.slice(1).some((b,i)=>b.top<boxes[i].bottom-1)};
+   });
+   evidence.layout.push(layout);
+   insist(layout.width===width&&!layout.overlap&&layout.extra<=0&&layout.boxes.every((b,i)=>b.ok&&(i===1?b.delta>0&&b.flow==='auto':b.delta<=1)),JSON.stringify(layout));
+   if(width===390)await page.screenshot({path:'output/playwright/diagnostico-263-varios-meses-390.png',fullPage:true});
+   await toggle.focus();await page.keyboard.press('Tab');await pre.scrollIntoViewIfNeeded();
+   insist(await focusVisible263('#ugr-diagnostics'),'foco del texto '+width);
+   await page.keyboard.press('End');await page.waitForFunction(()=>document.querySelector('#ugr-diagnostics').scrollTop>0,null,{timeout:2000});
+   await page.keyboard.press('Home');await page.waitForFunction(()=>document.querySelector('#ugr-diagnostics').scrollTop===0,null,{timeout:2000});
+   await page.keyboard.press('Tab');await page.locator('[data-copy-diagnostic]').scrollIntoViewIfNeeded();
+   insist(await focusVisible263('[data-copy-diagnostic]'),'foco de copia '+width);
+  }
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(()=>window.copy263&&window.copy263===document.querySelector('#ugr-diagnostics').textContent);
+  insist(await focusVisible263('[data-copy-diagnostic]'),'foco al repintar');
+  insist(await page.evaluate(()=>!/Práctica|Curso de prueba|assign:|calendar:|ugr2:|sesskey|userid|127\.0\.0\.1|\d{4}-\d+-\d+/.test(window.copy263)),'privacidad');
+  await toggle.focus();await page.keyboard.press('Enter');await pre.waitFor({state:'hidden'});
+  // El cambio se limita al documento desechable de la simulación.
+  for(const timezoneId of ['Asia/Tokyo','America/New_York','Asia/Tokyo']){
+   await cd263.send('Emulation.setTimezoneOverride',{timezoneId});
+   await tab.focus();await page.keyboard.press('ArrowRight');await page.keyboard.press('ArrowLeft');
+   const same=await page.evaluate(z=>{
+    const d=JSON.parse(localStorage.fixture),h=d[Object.keys(d).find(k=>k.endsWith(':history'))].changes;
+    const e=h.find(c=>c.type==='month'&&c.value.items.length).value.items[0];
+    const clock=t=>new Intl.DateTimeFormat('es-EC',{hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZone:z}).format(t);
+    const due=new Intl.DateTimeFormat('es-EC',{weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone:z}).format(e.due*1000);
+    const row=document.querySelector('li[data-id="assign:7"]');
+    return row.textContent.includes(due)&&row.querySelector('.ugr-source').textContent.includes(clock(h.find(c=>c.type==='auto').value.t))&&
+     row.querySelector('.ugr-calendar-note').textContent.includes(clock(h.find(c=>c.key==='assign:7'&&c.type==='failure').value.t));
+   },timezoneId);
+   insist(same,'cambio de zona en documento de prueba '+timezoneId);
+   evidence.zones.push(timezoneId);
+  }
+  insist(!traffic.length&&await page.evaluate(before=>!window.w263&&localStorage.fixture===before,stored),'operaciones adicionales');
+  evidence.traffic=traffic.length;evidence.writes=await page.evaluate(()=>window.w263);
+ }finally{
+  page.off('request',observe);
+  await cd263.send('Emulation.setTimezoneOverride',{timezoneId:''});await cd263.detach();
+ }
+ return {passed, evidence, note:'login handled separately because refresh is intentionally disabled'};
 }
 
